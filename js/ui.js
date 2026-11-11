@@ -267,47 +267,119 @@ export function renderMacroFooter(totals, goals) {
   return wrapper;
 }
 
-// ── Daily rings + macro card section ──
+// ── Daily summary (compact hero) ──
+// One card: the calorie ring beside the four headline macros as lines (each
+// keeps its value / goal / progress bar), then the quiet carbs & fat footer.
+// Kept short on purpose so the meals and Log stay on the first screen.
 
-export function renderDailySummaryRings(totals, goals) {
-  const container = el('div', {});
-
-  // Big calorie ring
-  const ringsContainer = el('div', { className: 'rings-container', 'data-usage-section': 'ring', 'data-usage-el': 'calorie-ring' });
-  ringsContainer.appendChild(renderRing(totals.calories, goals.calories, 'Calories', '', 120, 10));
-  container.appendChild(ringsContainer);
-
-  // Row 1 "build toward": protein / fiber — normal coloring. Fiber's "~" +
-  // hint shows when any logged food has unknown fiber (never faked to 0).
-  // Exceeding either goal is fine (never red), and each blooms green on hitting it.
-  // The two macro rows + their captions share one named section (a plain block wrapper: no layout change).
-  const macroCards = el('div', { 'data-usage-section': 'macro-cards' });
-  container.appendChild(macroCards);
-  macroCards.appendChild(el('div', { className: 'macro-group-caption', 'data-usage-el': 'macro-caption', textContent: 'BUILD TOWARD' }));
-  const macroRow = el('div', { className: 'macro-row macro-row--build' });
-  macroRow.appendChild(renderMacroCard('PROTEIN', totals.protein || 0, goals.protein || 150, 'g', false, { overIsFine: true }));
-  const fiberGoal = goals.fiberGoal && goals.fiberGoal > 0 ? goals.fiberGoal : 30;
-  macroRow.appendChild(renderMacroCard('FIBER', totals.fiber || 0, fiberGoal, 'g', false, { incomplete: !!totals.fiberIncomplete, missing: 'fiber', overIsFine: true }));
-  macroCards.appendChild(macroRow);
-
-  // Row 2 "keep under": added sugar / sodium — both inverse-colored (low = good).
-  // Faint uppercase group captions — trivially removable (this one element).
-  macroCards.appendChild(el('div', { className: 'macro-group-caption', 'data-usage-el': 'macro-caption', textContent: 'KEEP UNDER' }));
-  const limitRow = el('div', { className: 'macro-row macro-row--limit' });
-  const sugarGoal = goals.addedSugars && goals.addedSugars > 0 ? goals.addedSugars : 25;
-  limitRow.appendChild(renderMacroCard('SUGAR', totals.addedSugars || 0, sugarGoal, 'g', true));
-  const sodiumGoal = goals.sodiumGoal && goals.sodiumGoal > 0 ? goals.sodiumGoal : 2300;
-  limitRow.appendChild(renderMacroCard('SODIUM', totals.sodium || 0, sodiumGoal, 'mg', true, { incomplete: !!totals.sodiumIncomplete }));
-  macroCards.appendChild(limitRow);
-
-  // Carbs & fat — demoted to a quiet footer (display hierarchy only; they're
-  // still logged, summed, and have editable goals).
-  container.appendChild(renderMacroFooter(totals, goals));
-
-  return container;
+// A macro card laid out as a single line (label left, value right, bar under).
+// Same classes and colour rules as renderMacroCard — only the layout differs.
+function renderMacroLine(...args) {
+  const line = renderMacroCard(...args);
+  line.classList.add('macro-card--line');
+  return line;
 }
 
-// ── Opportunity card (Pulse carousel slide 2) ──
+export function renderDailySummary(totals, goals) {
+  const card = el('div', { className: 'daily-summary daily-summary--compact', 'data-usage-el': 'summary-card' });
+
+  const ring = el('div', { className: 'rings-container', 'data-usage-section': 'ring', 'data-usage-el': 'calorie-ring' }, [
+    renderRing(totals.calories, goals.calories, 'Calories', '', 104, 9),
+  ]);
+
+  // "Build toward": protein / fiber — exceeding is fine (never red), and each
+  // blooms green on reaching its goal. "Keep under": added sugar / sodium —
+  // inverse-colored (low = good). "~" + hint when a logged food's value is
+  // unknown (never faked to 0).
+  const fiberGoal = goals.fiberGoal && goals.fiberGoal > 0 ? goals.fiberGoal : 30;
+  const sugarGoal = goals.addedSugars && goals.addedSugars > 0 ? goals.addedSugars : 25;
+  const sodiumGoal = goals.sodiumGoal && goals.sodiumGoal > 0 ? goals.sodiumGoal : 2300;
+  const caption = (text) => el('div', { className: 'macro-group-caption', 'data-usage-el': 'macro-caption', textContent: text });
+  const lines = el('div', { className: 'macro-lines', 'data-usage-section': 'macro-cards' }, [
+    caption('BUILD TOWARD'),
+    renderMacroLine('PROTEIN', totals.protein || 0, goals.protein || 150, 'g', false, { overIsFine: true }),
+    renderMacroLine('FIBER', totals.fiber || 0, fiberGoal, 'g', false, { incomplete: !!totals.fiberIncomplete, missing: 'fiber', overIsFine: true }),
+    caption('KEEP UNDER'),
+    renderMacroLine('SUGAR', totals.addedSugars || 0, sugarGoal, 'g', true),
+    renderMacroLine('SODIUM', totals.sodium || 0, sodiumGoal, 'mg', true, { incomplete: !!totals.sodiumIncomplete }),
+  ]);
+
+  card.appendChild(el('div', { className: 'daily-summary__top' }, [ring, lines]));
+  // Carbs & fat — demoted to a quiet footer (still logged, summed, goal-editable).
+  card.appendChild(renderMacroFooter(totals, goals));
+  return card;
+}
+
+// ── 7-day bars (Trends) ──
+// Pure: turns a week of day totals into bar rows for protein, fiber and sodium.
+// `days` = [{ date, logged, totals }] oldest first. A day with nothing logged is
+// 'empty' (never drawn as a zero). Sodium under goal on a day with unknown
+// values is 'unknown', not 'under' — a partial total can't prove a good day.
+export function getWeekBars(days, goals) {
+  const fiberGoal = goals.fiberGoal && goals.fiberGoal > 0 ? goals.fiberGoal : 30;
+  const sodiumGoal = goals.sodiumGoal && goals.sodiumGoal > 0 ? goals.sodiumGoal : 2300;
+  const defs = [
+    { key: 'protein', label: 'PROTEIN', goal: goals.protein || 150, build: true },
+    { key: 'fiber', label: 'FIBER', goal: fiberGoal, build: true },
+    { key: 'sodium', label: 'SODIUM', goal: sodiumGoal, build: false, incompleteKey: 'sodiumIncomplete' },
+  ];
+  const loggedCount = days.filter(d => d.logged).length;
+  return defs.map(def => {
+    const values = days.map(d => (d.logged ? Number(d.totals[def.key]) || 0 : 0));
+    const scale = Math.max(def.goal * 1.25, ...values, 1);
+    let count = 0;
+    const bars = days.map((d, i) => {
+      if (!d.logged) return { date: d.date, state: 'empty', pct: 0, value: null };
+      const value = values[i];
+      let state;
+      if (def.build) {
+        state = value >= def.goal ? 'hit' : 'miss';
+        if (state === 'hit') count++;
+      } else if (value > def.goal) {
+        state = 'over';
+        count++;
+      } else {
+        state = d.totals[def.incompleteKey] ? 'unknown' : 'under';
+      }
+      return { date: d.date, state, pct: Math.max(6, Math.round((value / scale) * 100)), value: Math.round(value) };
+    });
+    const summary = loggedCount === 0
+      ? 'NO DAYS LOGGED'
+      : `${def.build ? 'HIT' : 'OVER'} ${count} OF ${loggedCount}`;
+    return {
+      key: def.key, label: def.label, goal: def.goal, bars, count, loggedCount, summary,
+      goalPct: Math.round((def.goal / scale) * 100),
+      warn: !def.build && count >= 3,
+    };
+  });
+}
+
+export function renderWeekBars(days, goals) {
+  const rows = getWeekBars(days, goals);
+  const card = el('div', { className: 'week-bars', 'data-usage-section': 'week-bars' });
+  rows.forEach(row => {
+    card.appendChild(el('div', { className: 'week-bars__head' }, [
+      el('span', { textContent: row.label }),
+      el('span', { className: row.warn ? 'is-warn' : '', textContent: row.summary }),
+    ]));
+    const chart = el('div', { className: 'week-bars__chart', 'data-usage-el': `week-bars-${row.key}` });
+    const goalLine = el('div', { className: 'week-bars__goal' });
+    goalLine.style.bottom = `${row.goalPct}%`;
+    chart.appendChild(goalLine);
+    row.bars.forEach(bar => {
+      const b = el('div', { className: `week-bars__bar week-bars__bar--${bar.state}` });
+      b.style.height = bar.state === 'empty' ? '3px' : `${bar.pct}%`;
+      if (bar.value !== null) b.setAttribute('title', `${bar.value}`);
+      chart.appendChild(b);
+    });
+    card.appendChild(chart);
+  });
+  card.appendChild(el('div', { className: 'week-bars__days' }, days.map(d =>
+    el('span', { textContent: new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'narrow' }) }))));
+  return card;
+}
+
+// ── Opportunity card (top of Trends) ──
 // Driven by js/opportunity.js — one ranked insight across food/movement/sleep
 // over a rolling window. Reuses the .insight-card visual language.
 
@@ -321,7 +393,7 @@ export function renderOpportunityCard(opportunity) {
   const opp = opportunity || { tone: 'neutral', eyebrow: 'THIS WEEK', headline: 'Keep logging to unlock insights', sub: 'A few more days of data sharpens your weekly opportunity.', series: null };
   const tone = opp.tone || 'neutral';
 
-  const card = el('div', { className: `daily-summary insight-card carousel-card insight-card--${tone}`, 'data-usage-section': 'opportunity' });
+  const card = el('div', { className: `daily-summary insight-card insight-card--${tone}`, 'data-usage-section': 'opportunity' });
 
   // Head
   const headEl = el('div', { className: 'insight-card__head' });
@@ -393,86 +465,6 @@ export function renderWellnessStrip(stats, { onEmptyClick } = {}) {
   ]);
 }
 
-export function renderDailySummaryCarousel(totals, goals, opportunity = null, totals7 = null) {
-  const carouselWrapper = el('div', { className: 'carousel-wrapper' });
-  const carousel = el('div', { className: 'daily-carousel' });
-
-  // Card 1: Calorie ring + macro cards (with prev/next nav overlays)
-  const ringsCard = el('div', { className: 'daily-summary carousel-card', 'data-usage-el': 'summary-card' });
-
-  const prevBtn = el('button', {
-    id: 'btn-prev',
-    className: 'daily-summary__nav daily-summary__nav--prev',
-    type: 'button',
-  });
-  prevBtn.setAttribute('aria-label', 'Previous day');
-  prevBtn.innerHTML = '&#8249;';
-
-  const nextBtn = el('button', {
-    id: 'btn-next',
-    className: 'daily-summary__nav daily-summary__nav--next',
-    type: 'button',
-  });
-  nextBtn.setAttribute('aria-label', 'Next day');
-  nextBtn.innerHTML = '&#8250;';
-
-  ringsCard.appendChild(prevBtn);
-  ringsCard.appendChild(nextBtn);
-  ringsCard.appendChild(renderDailySummaryRings(totals, goals));
-  carousel.appendChild(ringsCard);
-
-  // Card 2: opportunity card (real cross-domain insight)
-  const insightCard = renderOpportunityCard(opportunity);
-  carousel.appendChild(insightCard);
-
-  // Page indicator dots
-  // Named for usage gestures: the dots look tappable but aren't (dead taps here
-  // would suggest making them switch slides).
-  const dotsContainer = el('div', { className: 'carousel-dots', 'data-usage-section': 'carousel-dots' }, [
-    el('div', { className: 'carousel-dot active', 'data-usage-el': 'carousel-dot-1' }),
-    el('div', { className: 'carousel-dot', 'data-usage-el': 'carousel-dot-2' }),
-  ]);
-
-  // Update dots on scroll
-  let trackedCard = 0;
-  carousel.addEventListener('scroll', () => {
-    const scrollLeft = carousel.scrollLeft;
-    const cardWidth = carousel.offsetWidth;
-    const currentCard = Math.round(scrollLeft / cardWidth);
-    const dots = dotsContainer.querySelectorAll('.carousel-dot');
-    dots.forEach((dot, idx) => {
-      dot.classList.toggle('active', idx === currentCard);
-    });
-    // Usage: one event per settled slide change (slide is 1-based; 2 = opportunity insight)
-    if (currentCard !== trackedCard) {
-      trackedCard = currentCard;
-      track('carousel', { slide: currentCard + 1 });
-    }
-  });
-
-  carouselWrapper.appendChild(carousel);
-  carouselWrapper.appendChild(dotsContainer);
-
-  // Touch swipe support
-  let touchStartX = 0;
-  let touchEndX = 0;
-
-  carousel.addEventListener('touchstart', (e) => {
-    touchStartX = e.changedTouches[0].clientX;
-  }, false);
-
-  carousel.addEventListener('touchend', (e) => {
-    touchEndX = e.changedTouches[0].clientX;
-    const diff = touchStartX - touchEndX;
-    if (Math.abs(diff) > 50) {
-      const target = diff > 0 ? carousel.children[1] : carousel.children[0];
-      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'start' });
-    }
-  }, false);
-
-  return carouselWrapper;
-}
-
 // ── Meal Section ──
 
 export function renderMealSection(mealType, foods, { onAdd, onRemove, onToggleFav, onFoodClick, onSaveMeal }, favorites = []) {
@@ -481,12 +473,6 @@ export function renderMealSection(mealType, foods, { onAdd, onRemove, onToggleFa
     lunch:     'i-meal-lunch',
     dinner:    'i-meal-dinner',
     snacks:    'i-meal-snacks',
-  };
-  const mealTimeMap = {
-    breakfast: '07:00 · MORNING',
-    lunch:     '12:30 · MIDDAY',
-    dinner:    '18:30 · EVENING',
-    snacks:    'ANYTIME',
   };
 
   const mealCals = foods.reduce((sum, f) => sum + (f.calories || 0) * (f.servings || 1), 0);
@@ -573,7 +559,6 @@ export function renderMealSection(mealType, foods, { onAdd, onRemove, onToggleFa
     mealIconEl,
     el('div', { className: 'meal-title-block' }, [
       el('div', { className: 'meal-title', textContent: capitalize(mealType) }),
-      el('div', { className: 'meal-time', textContent: mealTimeMap[mealType] || '' }),
     ]),
     calsEl,
     addBtn,
@@ -984,6 +969,13 @@ export function renderWaterChip(water, { onAdd, onSet } = {}) {
 
 export function capitalize(s) {
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+// "258 cal · 48p · 0c · 5f" — per-serving values can be long fractions (an
+// edited food stores total ÷ servings), so they're always rounded for display.
+export function formatMacroLine(food) {
+  const r = (v) => Math.round(Number(v) || 0);
+  return `${r(food.calories)} cal · ${r(food.protein)}p · ${r(food.carbs)}c · ${r(food.fat)}f`;
 }
 
 export function formatServing(food) {

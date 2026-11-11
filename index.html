@@ -24,11 +24,8 @@
     <symbol id="i-daily" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <path d="M4 4h16v16H4z"/><path d="M4 9h16M9 4v5"/>
     </symbol>
-    <symbol id="i-weight" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M5 8h14l1 13H4L5 8z"/><path d="M9 8a3 3 0 0 1 6 0"/>
-    </symbol>
-    <symbol id="i-goals" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>
+    <symbol id="i-trends" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 19h16"/><path d="M5 15l4-5 4 3 6-8"/>
     </symbol>
 
     <!-- meal section icons -->
@@ -61,6 +58,9 @@
     </symbol>
     <symbol id="i-bookmark-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <path d="M6 4h12v17l-6-4-6 4V4z"/><path d="M12 8v5M9.5 10.5h5"/>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19.5c0-3.2 2.9-5.5 6.5-5.5s6.5 2.3 6.5 5.5"/>
     </symbol>
     <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
       <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>
@@ -96,10 +96,12 @@
     <!-- Date Navigation -->
     <div class="date-nav" data-usage-section="header">
       <div class="date-nav__left">
+        <button id="btn-prev" class="date-nav__arrow" type="button" aria-label="Previous day">&#8249;</button>
         <div>
           <div class="date-nav__eyebrow" id="date-eyebrow" data-usage-el="date-eyebrow">TODAY</div>
           <div class="date-nav__title" id="date-display" data-usage-el="date-title"></div>
         </div>
+        <button id="btn-next" class="date-nav__arrow" type="button" aria-label="Next day">&#8250;</button>
       </div>
       <div class="date-nav__right">
         <button id="btn-today" class="date-nav__streak hidden">TODAY</button>
@@ -118,15 +120,21 @@
       <span class="nav-icon"><svg width="16" height="16"><use href="#i-daily"/></svg></span>
       <span class="nav-label">Daily</span>
     </button>
-    <button class="nav-btn" id="nav-weight">
-      <span class="nav-icon"><svg width="16" height="16"><use href="#i-weight"/></svg></span>
-      <span class="nav-label">Weight</span>
+    <button class="nav-btn" id="nav-trends">
+      <span class="nav-icon"><svg width="16" height="16"><use href="#i-trends"/></svg></span>
+      <span class="nav-label">Trends</span>
     </button>
     <button class="nav-btn" id="nav-goals">
-      <span class="nav-icon"><svg width="16" height="16"><use href="#i-goals"/></svg></span>
-      <span class="nav-label">Goals</span>
+      <span class="nav-icon"><svg width="16" height="16"><use href="#i-user"/></svg></span>
+      <span class="nav-label">You</span>
     </button>
   </nav>
+
+  <!-- Persistent Log button (beside the nav, always in thumb reach) -->
+  <button id="btn-log" class="log-fab" type="button">
+    <svg width="16" height="16"><use href="#i-bolt"/></svg>
+    <span>Log</span>
+  </button>
 
   <!-- Modal -->
   <div class="modal" id="modal">

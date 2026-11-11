@@ -1,6 +1,6 @@
 // app.js — Main entry point
 import * as store from './store.js';
-import { searchCommonFoods, searchFoodsFromAPI, lookupBarcode, analyzePhoto, debounce, getCommonFood, normalizeFoodKey, findLowerSodiumSwap } from './api.js';
+import { searchCommonFoods, searchFoodsFromAPI, lookupBarcode, debounce, getCommonFood, normalizeFoodKey, findLowerSodiumSwap } from './api.js';
 import * as ui from './ui.js';
 import * as fb from './firebase.js';
 import * as analytics from './analytics.js';
@@ -9,15 +9,30 @@ import { initSW } from './sw-manager.js';
 import * as usage from './usage.js';
 import { initGestures } from './gestures.js';
 import { initErrorLog, logError, setErrorSink, flushErrors } from './errorlog.js';
+import { lookupFoodText, lookupFoodPhoto, AiLookupError, MAX_HINT as AI_MAX_HINT } from './ai-lookup.js';
 
 // Always-on error log (no personal data) + opt-in usage recording. The Firestore
 // writes are injected so these modules stay import-light and testable.
 initErrorLog();
 setErrorSink(fb.pushErrors);
 usage.setUsageSink(fb.pushUsageDay);
+// A failed localStorage write means a change was not saved — say so, once per burst.
+let lastStorageWarn = 0;
+store.setStorageErrorHandler((e) => {
+  logError('storage write', e);
+  if (Date.now() - lastStorageWarn < 10000) return;
+  lastStorageWarn = Date.now();
+  showToast('Storage is full — that change was not saved');
+});
+
+// Movement + sleep is shelved (Nov 2026): the Apple Health hookup never got
+// working, so the Daily strip and the Goals import section are hidden. The data
+// layer (wellness.js), opportunity detectors and the syncWellness function are
+// left in place — flip this to bring the UI back.
+const WELLNESS_UI = false;
 
 let currentDate = ui.todayStr();
-let currentView = 'daily'; // daily | goals | weight
+let currentView = 'daily'; // daily | trends | goals (the "You" tab)
 let currentInsightIndex = 0; // for cycling through analytics insights
 let activeCameraStream = null; // track live camera so closeModal can stop it
 let activeScanTimer = null; // barcode poll loop — cleared alongside the camera
@@ -80,7 +95,6 @@ function setTheme(theme) {
 // ── Auth ──
 
 function initAuth() {
-  fb.handleRedirectResult(); // handle mobile redirect sign-in return
   renderProfileButton();
   fb.onUserChange(async user => {
     currentUser = user;
@@ -107,7 +121,8 @@ function renderProfileButton() {
     btn.textContent = name.charAt(0).toUpperCase();
     btn.setAttribute('aria-label', name);
   } else {
-    btn.textContent = '?';
+    btn.textContent = '';
+    btn.appendChild(ui.svgIcon('i-user', 18));
     btn.setAttribute('aria-label', 'Sign in');
   }
   btn.onclick = openProfileSheet;
@@ -219,7 +234,9 @@ function bindNav() {
   });
   ui.$('#nav-daily').addEventListener('click', () => switchView('daily'));
   ui.$('#nav-goals').addEventListener('click', () => switchView('goals'));
-  ui.$('#nav-weight').addEventListener('click', () => switchView('weight'));
+  ui.$('#nav-trends').addEventListener('click', () => switchView('trends'));
+  // Persistent Log button: straight into the meal for this time of day; the sheet shows a switcher.
+  ui.$('#btn-log').addEventListener('click', () => openAddFoodModal(mealForNow(), { from: 'log-btn', switchable: true }));
 }
 
 function switchView(view) {
@@ -234,6 +251,7 @@ function switchView(view) {
 function renderAgeGate() {
   ui.$('.app').innerHTML = '';
   ui.$('.bottom-nav').style.display = 'none';
+  ui.$('#btn-log').style.display = 'none';
 
   const gate = ui.el('div', { className: 'age-gate' }, [
     ui.el('h1', { textContent: 'Meal Tracker' }),
@@ -252,33 +270,38 @@ function render() {
   // Date nav — title is compact date (no year), eyebrow is day-of-week or "TODAY"
   const dateObj = new Date(currentDate + 'T12:00:00');
   const dayName = dateObj.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
-  const compactDate = ui.formatDateCompact(currentDate);
 
   const titleEl = ui.$('#date-display');
   const eyebrowEl = ui.$('#date-eyebrow');
+  const onDaily = currentView === 'daily';
   if (titleEl) {
-    // Show month+day as title; eyebrow shows day name or "TODAY"
-    if (isToday) {
-      titleEl.textContent = 'Today';
-      if (eyebrowEl) eyebrowEl.textContent = dayName;
+    if (currentView === 'trends') {
+      titleEl.textContent = 'Trends';
+      if (eyebrowEl) eyebrowEl.textContent = 'LAST 7 DAYS';
+    } else if (currentView === 'goals') {
+      titleEl.textContent = 'You';
+      if (eyebrowEl) eyebrowEl.textContent = 'GOALS & SETTINGS';
     } else {
-      // e.g. "Mon, May 26" — strip the day from formatDateCompact for title
-      const d = new Date(currentDate + 'T12:00:00');
-      const monthDay = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      titleEl.textContent = monthDay;
+      // Title is "Today" or the compact date (no year); eyebrow is the day name.
+      titleEl.textContent = isToday
+        ? 'Today'
+        : dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
       if (eyebrowEl) eyebrowEl.textContent = dayName;
     }
   }
+  // Day arrows only make sense on Daily.
+  ui.$$('.date-nav__arrow').forEach(b => b.classList.toggle('hidden', !onDaily));
 
   // "TODAY" button hides when on today
   const todayBtn = ui.$('#btn-today');
-  if (todayBtn) todayBtn.classList.toggle('hidden', isToday);
+  if (todayBtn) todayBtn.classList.toggle('hidden', isToday || !onDaily);
 
   // Streak pill — show when streak > 0
   const streakPill = ui.$('#streak-pill');
   if (streakPill) {
     const streak = store.getStreak();
-    const show = streak > 0;
+    // Off today the TODAY button takes this slot, so the header never crowds.
+    const show = streak > 0 && (isToday || !onDaily);
     streakPill.classList.toggle('hidden', !show);
     const boldEl = streakPill.querySelector('b');
     if (boldEl) boldEl.textContent = streak;
@@ -286,9 +309,8 @@ function render() {
 
   if (currentView === 'daily') renderDaily();
   else if (currentView === 'goals') renderGoals();
-  else if (currentView === 'weight') renderWeight();
+  else if (currentView === 'trends') renderTrends();
 
-  // Update prev/next disable state after renderDaily() creates the buttons
   const nextBtn = ui.$('#btn-next');
   if (nextBtn) nextBtn.disabled = currentDate >= today;
 }
@@ -304,69 +326,17 @@ function renderDaily() {
   const totals = store.getDayTotals(currentDate);
   const day    = store.getDay(currentDate);
 
-  // Compute the rolling-window opportunity statement (food + movement + sleep)
-  let opportunity = null;
-  try {
-    opportunity = opp.getOpportunity(currentDate, 7);
-  } catch (e) { /* graceful degradation */ }
+  // Compact hero: ring + headline macros + carbs/fat footer. (The weekly
+  // opportunity statement lives on Trends.)
+  container.appendChild(ui.renderDailySummary(totals, goals));
 
-  // Carousel (rings card + opportunity card)
-  container.appendChild(ui.renderDailySummaryCarousel(totals, goals, opportunity));
-
-  // Movement + sleep strip (surfaces the new data streams; taps through to import)
-  const wStats = store.getWellnessStats(7, currentDate);
-  container.appendChild(ui.renderWellnessStrip(wStats, {
-    onEmptyClick: () => switchView('goals'),
-  }));
-
-  // Action row: water chip | scan | log
-  const waterChip = ui.renderWaterChip(store.getWater(currentDate), {
-    onAdd: () => {
-      store.addGlass(currentDate);
-      fb.pushDay(currentDate, store.getDay(currentDate));
-      render();
-    },
-    onSet: (count) => {
-      store.setWater(currentDate, count);
-      fb.pushDay(currentDate, store.getDay(currentDate));
-      render();
-    },
-  });
-
-  const scanBtn = ui.el('button', {
-    className: 'action-btn',
-    type: 'button',
-    onClick: () => openBarcodeScanner(null),  // no meal preselected — scanner picks up from here
-  });
-  // SVG scan icon
-  const scanSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  scanSvg.setAttribute('width', '16'); scanSvg.setAttribute('height', '16');
-  const scanUse = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-  scanUse.setAttribute('href', '#i-scan');
-  scanSvg.appendChild(scanUse);
-  const scanIconEl = ui.el('span', { className: 'ico ico--accent' });
-  scanIconEl.appendChild(scanSvg);
-  scanBtn.appendChild(scanIconEl);
-  scanBtn.appendChild(document.createTextNode(' Scan'));
-
-  const logBtn = ui.el('button', {
-    className: 'action-btn action-btn--primary',
-    type: 'button',
-    onClick: () => openAddFoodModal(null, { from: 'log-btn' }),  // null = no meal preselected
-  });
-  const boltSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  boltSvg.setAttribute('width', '14'); boltSvg.setAttribute('height', '14');
-  const boltUse = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-  boltUse.setAttribute('href', '#i-bolt');
-  boltSvg.appendChild(boltUse);
-  logBtn.appendChild(boltSvg);
-  logBtn.appendChild(document.createTextNode(' Log'));
-
-  const actionRow = ui.el('div', { className: 'action-row', 'data-usage-section': 'action-row' }, [waterChip, scanBtn, logBtn]);
-  container.appendChild(actionRow);
-
-  // Spacer
-  container.appendChild(ui.el('div', { style: 'height:12px' }));
+  if (WELLNESS_UI) {
+    // Movement + sleep strip (surfaces the new data streams; taps through to import)
+    const wStats = store.getWellnessStats(7, currentDate);
+    container.appendChild(ui.renderWellnessStrip(wStats, {
+      onEmptyClick: () => switchView('goals'),
+    }));
+  }
 
   // Meals
   const favorites = store.getFavorites();
@@ -401,6 +371,39 @@ function renderDaily() {
     });
     container.appendChild(ui.renderMealSection(mealType, enrichedFoods, mealCallbacks, favorites));
   }
+
+  // Quiet row under the meals: water chip | scan. (Log is the persistent button by the nav.)
+  const waterChip = ui.renderWaterChip(store.getWater(currentDate), {
+    onAdd: () => {
+      store.addGlass(currentDate);
+      fb.pushDay(currentDate, store.getDay(currentDate));
+      render();
+    },
+    onSet: (count) => {
+      store.setWater(currentDate, count);
+      fb.pushDay(currentDate, store.getDay(currentDate));
+      render();
+    },
+  });
+
+  const scanBtn = ui.el('button', {
+    className: 'action-btn',
+    type: 'button',
+    onClick: () => openBarcodeScanner(null),  // no meal preselected — scanner picks up from here
+  });
+  // SVG scan icon
+  const scanSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  scanSvg.setAttribute('width', '16'); scanSvg.setAttribute('height', '16');
+  const scanUse = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  scanUse.setAttribute('href', '#i-scan');
+  scanSvg.appendChild(scanUse);
+  const scanIconEl = ui.el('span', { className: 'ico ico--accent' });
+  scanIconEl.appendChild(scanSvg);
+  scanBtn.appendChild(scanIconEl);
+  scanBtn.appendChild(document.createTextNode(' Scan'));
+
+  const actionRow = ui.el('div', { className: 'action-row', 'data-usage-section': 'action-row' }, [waterChip, scanBtn]);
+  container.appendChild(actionRow);
 }
 
 // ── Goals View ──
@@ -736,100 +739,102 @@ function renderGoals() {
 
   container.appendChild(ui.collapsible('Weight Goal', weightSummary, weightContent, { startOpen: !goals.weightGoal, usageSection: 'goals-weight' }));
 
-  // ── Wellness Data (movement + sleep import) ──
-  // Phase 1 ingest path: import steps/workouts/sleep from a CSV or JSON file
-  // (or pasted text) so the wellness UI can be built before the nightly Apple
-  // Health → Shortcut sync is wired up. Also a permanent manual fallback.
-  const wellnessStats = store.getWellnessStats(30);
-  const wellnessSummary = wellnessStats.daysWithData
-    ? `${wellnessStats.daysWithData} day${wellnessStats.daysWithData === 1 ? '' : 's'} · ~${wellnessStats.avgSteps ?? '—'} steps/day`
-    : 'No data yet';
+  if (WELLNESS_UI) {
+    // ── Wellness Data (movement + sleep import) ──
+    // Phase 1 ingest path: import steps/workouts/sleep from a CSV or JSON file
+    // (or pasted text) so the wellness UI can be built before the nightly Apple
+    // Health → Shortcut sync is wired up. Also a permanent manual fallback.
+    const wellnessStats = store.getWellnessStats(30);
+    const wellnessSummary = wellnessStats.daysWithData
+      ? `${wellnessStats.daysWithData} day${wellnessStats.daysWithData === 1 ? '' : 's'} · ~${wellnessStats.avgSteps ?? '—'} steps/day`
+      : 'No data yet';
 
-  const statusEl = ui.el('div', { className: 'wellness-import__status', textContent: '' });
+    const statusEl = ui.el('div', { className: 'wellness-import__status', textContent: '' });
 
-  const runImport = (text) => {
-    const result = store.importWellness(text);
-    if (result.error) {
-      statusEl.textContent = result.error;
-      statusEl.classList.add('is-error');
-      return;
-    }
-    statusEl.classList.remove('is-error');
-    // Push each imported day to the cloud (mirrors the manual-import fallback
-    // into Firestore so it survives reinstalls and reaches other devices).
-    for (const date of result.dates) {
-      fb.pushWellness(date, store.getWellness(date));
-    }
-    // Leave the section open with its status visible rather than re-rendering
-    // Goals (which would collapse it and drop this confirmation). The summary
-    // line refreshes next time Goals is opened.
-    const stats = store.getWellnessStats(30);
-    statusEl.textContent = `Imported ${result.imported} day${result.imported === 1 ? '' : 's'}. Now tracking ${stats.daysWithData} day${stats.daysWithData === 1 ? '' : 's'}.`;
-    showToast(`Imported ${result.imported} day${result.imported === 1 ? '' : 's'} of wellness data`);
-    pasteArea.value = '';
-  };
+    const runImport = (text) => {
+      const result = store.importWellness(text);
+      if (result.error) {
+        statusEl.textContent = result.error;
+        statusEl.classList.add('is-error');
+        return;
+      }
+      statusEl.classList.remove('is-error');
+      // Push each imported day to the cloud (mirrors the manual-import fallback
+      // into Firestore so it survives reinstalls and reaches other devices).
+      for (const date of result.dates) {
+        fb.pushWellness(date, store.getWellness(date));
+      }
+      // Leave the section open with its status visible rather than re-rendering
+      // Goals (which would collapse it and drop this confirmation). The summary
+      // line refreshes next time Goals is opened.
+      const stats = store.getWellnessStats(30);
+      statusEl.textContent = `Imported ${result.imported} day${result.imported === 1 ? '' : 's'}. Now tracking ${stats.daysWithData} day${stats.daysWithData === 1 ? '' : 's'}.`;
+      showToast(`Imported ${result.imported} day${result.imported === 1 ? '' : 's'} of wellness data`);
+      pasteArea.value = '';
+    };
 
-  const fileInput = ui.el('input', {
-    type: 'file',
-    accept: '.csv,.json,.txt,text/csv,application/json',
-    className: 'wellness-import__file',
-    onChange: (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => runImport(String(reader.result || ''));
-      reader.onerror = () => { statusEl.textContent = 'Could not read file.'; statusEl.classList.add('is-error'); };
-      reader.readAsText(file);
-    },
-  });
-
-  const pasteArea = ui.el('textarea', {
-    className: 'wellness-import__paste',
-    rows: '4',
-    placeholder: 'date,steps,activeMinutes,sleepMinutes,sleepScore,restingHR,workout,workoutMin,workoutCalories\n2026-09-06,8432,47,412,78,54,run,32,410',
-  });
-
-  // Auto-sync setup: the nightly iOS Shortcut needs this Firebase user id.
-  const syncUser = fb.getCurrentUser();
-  const syncIdBlock = syncUser
-    ? ui.el('div', { className: 'sync-id-row' }, [
-        ui.el('code', { className: 'sync-id', textContent: syncUser.uid }),
-        ui.el('button', {
-          className: 'btn-secondary',
-          textContent: 'Copy',
-          onClick: (e) => {
-            const btn = e.target;
-            navigator.clipboard?.writeText(syncUser.uid)
-              .then(() => { btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1500); })
-              .catch(() => { btn.textContent = 'Copy failed'; });
-          },
-        }),
-      ])
-    : ui.el('p', { className: 'wellness-import__status', textContent: 'Sign in (top-right) to see your Sync ID.' });
-
-  const wellnessContent = ui.el('div', { className: 'collapsible-content' }, [
-    ui.el('p', { className: 'wellness-import__hint', textContent: 'Import steps, workouts, and sleep from a CSV or JSON file — or paste rows below. Days merge, so a steps-only import won’t erase that day’s sleep.' }),
-    ui.el('div', { className: 'goal-row' }, [
-      ui.el('label', { textContent: 'Import file (.csv / .json)' }),
-      fileInput,
-    ]),
-    pasteArea,
-    ui.el('button', {
-      className: 'btn-secondary',
-      textContent: 'Import pasted rows',
-      onClick: () => {
-        const text = pasteArea.value.trim();
-        if (!text) { statusEl.textContent = 'Paste some rows first.'; statusEl.classList.add('is-error'); return; }
-        runImport(text);
+    const fileInput = ui.el('input', {
+      type: 'file',
+      accept: '.csv,.json,.txt,text/csv,application/json',
+      className: 'wellness-import__file',
+      onChange: (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => runImport(String(reader.result || ''));
+        reader.onerror = () => { statusEl.textContent = 'Could not read file.'; statusEl.classList.add('is-error'); };
+        reader.readAsText(file);
       },
-    }),
-    statusEl,
-    ui.el('div', { className: 'goal-divider' }),
-    ui.el('p', { className: 'wellness-import__hint', textContent: 'Auto-sync (Apple Health → nightly): paste this Sync ID into your iOS Shortcut. Setup steps live in functions/README.md.' }),
-    syncIdBlock,
-  ]);
+    });
 
-  container.appendChild(ui.collapsible('Wellness Data', wellnessSummary, wellnessContent, { startOpen: false, usageSection: 'goals-wellness' }));
+    const pasteArea = ui.el('textarea', {
+      className: 'wellness-import__paste',
+      rows: '4',
+      placeholder: 'date,steps,activeMinutes,sleepMinutes,sleepScore,restingHR,workout,workoutMin,workoutCalories\n2026-09-06,8432,47,412,78,54,run,32,410',
+    });
+
+    // Auto-sync setup: the nightly iOS Shortcut needs this Firebase user id.
+    const syncUser = fb.getCurrentUser();
+    const syncIdBlock = syncUser
+      ? ui.el('div', { className: 'sync-id-row' }, [
+          ui.el('code', { className: 'sync-id', textContent: syncUser.uid }),
+          ui.el('button', {
+            className: 'btn-secondary',
+            textContent: 'Copy',
+            onClick: (e) => {
+              const btn = e.target;
+              navigator.clipboard?.writeText(syncUser.uid)
+                .then(() => { btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1500); })
+                .catch(() => { btn.textContent = 'Copy failed'; });
+            },
+          }),
+        ])
+      : ui.el('p', { className: 'wellness-import__status', textContent: 'Sign in (top-right) to see your Sync ID.' });
+
+    const wellnessContent = ui.el('div', { className: 'collapsible-content' }, [
+      ui.el('p', { className: 'wellness-import__hint', textContent: 'Import steps, workouts, and sleep from a CSV or JSON file — or paste rows below. Days merge, so a steps-only import won’t erase that day’s sleep.' }),
+      ui.el('div', { className: 'goal-row' }, [
+        ui.el('label', { textContent: 'Import file (.csv / .json)' }),
+        fileInput,
+      ]),
+      pasteArea,
+      ui.el('button', {
+        className: 'btn-secondary',
+        textContent: 'Import pasted rows',
+        onClick: () => {
+          const text = pasteArea.value.trim();
+          if (!text) { statusEl.textContent = 'Paste some rows first.'; statusEl.classList.add('is-error'); return; }
+          runImport(text);
+        },
+      }),
+      statusEl,
+      ui.el('div', { className: 'goal-divider' }),
+      ui.el('p', { className: 'wellness-import__hint', textContent: 'Auto-sync (Apple Health → nightly): paste this Sync ID into your iOS Shortcut. Setup steps live in functions/README.md.' }),
+      syncIdBlock,
+    ]);
+
+    container.appendChild(ui.collapsible('Wellness Data', wellnessSummary, wellnessContent, { startOpen: false, usageSection: 'goals-wellness' }));
+  }
 
   // ── Usage recording (opt-in, account-level) ──
   // Autosaves on change like the rest of Goals. The flag lives on the synced goals
@@ -868,7 +873,6 @@ function renderGoals() {
     }),
   ]));
 
-  // AI Food Analysis collapsible — paused pending monetization decision
 }
 
 function selectToggle(btn) {
@@ -879,11 +883,37 @@ function selectToggle(btn) {
 
 // ── Weight View ──
 
-function renderWeight() {
+// Trends: the weekly opportunity statement, then weight, then 7-day bars for
+// the headline nutrients, then the raw weigh-in log. Always the week ending
+// today, whatever day Daily is showing.
+function renderTrends() {
   const container = ui.$('#view-content');
   container.innerHTML = '';
-  container.setAttribute('data-usage-surface', 'weight');
+  container.setAttribute('data-usage-surface', 'trends');
+  const today = ui.todayStr();
 
+  let opportunity = null;
+  try {
+    opportunity = opp.getOpportunity(today, 7);
+  } catch (e) { logError('opportunity', e); }
+  container.appendChild(ui.renderOpportunityCard(opportunity));
+
+  const { section, log } = buildWeightSection();
+  container.appendChild(section);
+
+  const days = store.getLast7Days(today).map(date => {
+    const day = store.getDay(date);
+    const logged = Object.values(day.meals || {}).some(arr => arr && arr.length > 0);
+    return { date, logged, totals: store.getDayTotals(date) };
+  });
+  container.appendChild(ui.renderWeekBars(days, store.getGoals()));
+
+  if (log) container.appendChild(log);
+}
+
+// Weigh-in, projection, stats and trend chart (`section`) plus the raw
+// weigh-in log (`log`, null when there are no entries).
+function buildWeightSection() {
   const stats = store.getWeightStats();
   const series = store.getWeightSeries(0);
   const goals = store.getGoals();
@@ -906,7 +936,7 @@ function renderWeight() {
         onChange: (e) => {
           store.saveWeight(ui.todayStr(), e.target.value);
           fb.pushWeight(store.getAllWeightEntries());
-          renderWeight();
+          render();
         },
       }),
       ui.el('span', { textContent: 'lbs' }),
@@ -937,7 +967,7 @@ function renderWeight() {
       ]));
     } else {
       section.appendChild(ui.el('div', { className: 'weight-projection muted', 'data-usage-section': 'weight-projection' }, [
-        ui.el('span', { textContent: 'Set a weight goal in Goals to see a projection.' }),
+        ui.el('span', { textContent: 'Set a weight goal in You to see a projection.' }),
       ]));
     }
   }
@@ -982,8 +1012,9 @@ function renderWeight() {
   chartSection.appendChild(ui.el('p', { className: 'weight-hint', textContent: 'Daily weight bounces a few pounds on water and food — the line is the real signal.' }));
 
   // Weight log table (raw daily entries)
+  let log = null;
   if (series.length > 0) {
-    const table = ui.el('div', { className: 'weight-log', 'data-usage-section': 'weight-log' }, [
+    log = ui.el('div', { className: 'weight-log', 'data-usage-section': 'weight-log' }, [
       ...series.slice(-30).reverse().map((entry, i, arr) => {
         const prev = arr[i + 1];
         const diff = prev ? +(entry.weight - prev.weight).toFixed(1) : null;
@@ -997,10 +1028,9 @@ function renderWeight() {
         ]);
       }),
     ]);
-    section.appendChild(table);
   }
 
-  container.appendChild(section);
+  return { section, log };
 }
 
 // ── Usage helpers (all no-ops when recording is off) ──
@@ -1034,6 +1064,15 @@ function logFoodToDay(mealType, food, via, source) {
 
 // ── Add Food Modal ──
 
+// The meal someone is most likely logging right now (the Log button's default).
+function mealForNow(now = new Date()) {
+  const h = now.getHours() + now.getMinutes() / 60;
+  if (h >= 4 && h < 10.5) return 'breakfast';
+  if (h >= 10.5 && h < 15) return 'lunch';
+  if (h >= 17 && h < 21) return 'dinner';
+  return 'snacks';
+}
+
 function openAddFoodModal(mealType, opts = {}) {
   stopActiveCamera();
   const modal = ui.$('#modal');
@@ -1064,13 +1103,15 @@ function openAddFoodModal(mealType, opts = {}) {
   }
 
   // Usage session: a fresh open counts as one add_sheet; a resume continues the last one.
+  // switchable: opened from the Log button, so the sheet offers a meal switcher.
   if (opts.resume) {
     if (!addSession || addSession.mealType !== mealType) {
-      addSession = { mealType, qLen: 0, results: 0, added: false };
+      const switchable = !!opts.switchable || !!(addSession && addSession.switchable);
+      addSession = { mealType, qLen: 0, results: 0, added: false, switchable };
     }
   } else {
     endAddSession();
-    addSession = { mealType, qLen: 0, results: 0, added: false };
+    addSession = { mealType, qLen: 0, results: 0, added: false, switchable: !!opts.switchable };
     usage.track('add_sheet', { mealType, from: opts.from || 'unknown' });
   }
 
@@ -1078,7 +1119,8 @@ function openAddFoodModal(mealType, opts = {}) {
   const recents = store.getRecentFoodsByMealType(mealType, 20);
 
   // origins: where each result came from (for search_pick); apiArrived: phase-2 landed
-  const state = { results: [], savedMeals: [], loading: false, origins: new Map(), apiArrived: false };
+  // settled: phase 2 finished (or was skipped) for the current query — gates the AI row.
+  const state = { results: [], savedMeals: [], loading: false, origins: new Map(), apiArrived: false, settled: false };
 
   // Multi-select state for recents/favorites — keyed by food name (lowercased) so the same
   // food can't be selected twice across both lists. Value is the food object to add.
@@ -1167,7 +1209,13 @@ function openAddFoodModal(mealType, opts = {}) {
   });
   scanBtn.appendChild(ui.svgIcon('i-scan', 20));
 
-  // const analyzeBtn = ui.el('button', { className: 'btn-scan', title: 'Analyze plate with AI', textContent: '📸', onClick: () => openPhotoAnalyzer(mealType) }); // paused
+  const photoBtn = ui.el('button', {
+    className: 'btn-scan',
+    title: 'Look up a photo with AI',
+    'aria-label': 'Look up a photo with AI',
+    onClick: () => pickAiPhoto(mealType, searchInput.value.trim()),
+  });
+  photoBtn.appendChild(ui.svgIcon('i-camera', 20));
 
   const resultsList = ui.el('div', { className: 'search-results' });
 
@@ -1178,9 +1226,11 @@ function openAddFoodModal(mealType, opts = {}) {
       resultsList.innerHTML = '';
       state.results = [];
       state.savedMeals = [];
+      state.settled = false;
       return;
     }
     state.apiArrived = false;
+    state.settled = false;
 
     // ── Phase 1: instant local results ──
     const myFoodResults = store.searchMyFoods(query);
@@ -1200,6 +1250,8 @@ function openAddFoodModal(mealType, opts = {}) {
     historyDeduped.forEach(f => state.origins.set(f, 'history'));
     commonDeduped.forEach(f => state.origins.set(f, 'common'));
     if (addSession) { addSession.qLen = query.length; addSession.results = state.savedMeals.length + state.results.length; }
+    // Plenty of local matches -> phase 2 is skipped, so the list is already final.
+    state.settled = state.results.length >= 8;
     renderResults();
     setTimeout(() => { resultsList.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
 
@@ -1215,14 +1267,19 @@ function openAddFoodModal(mealType, opts = {}) {
     searchFoodsFromAPI(query, 15, seen).then(apiResults => {
       if (token !== apiSearchToken) return; // query changed, discard
       hint.remove();
-      if (apiResults.length === 0) return;
-      state.results = [...state.results, ...apiResults];
-      state.apiArrived = true;
-      apiResults.forEach(f => state.origins.set(f, f.source === 'openfoodfacts' ? 'off' : (f.source || 'api')));
-      if (addSession) addSession.results = state.savedMeals.length + state.results.length;
-      renderResults();
+      state.settled = true;
+      if (apiResults.length > 0) {
+        state.results = [...state.results, ...apiResults];
+        state.apiArrived = true;
+        apiResults.forEach(f => state.origins.set(f, f.source === 'openfoodfacts' ? 'off' : (f.source || 'api')));
+        if (addSession) addSession.results = state.savedMeals.length + state.results.length;
+      }
+      renderResults(); // also (re)draws the "Look it up with AI" row now that search has settled
     }).catch(() => {
-      if (token === apiSearchToken) hint.remove();
+      if (token !== apiSearchToken) return;
+      hint.remove();
+      state.settled = true;
+      renderResults();
     });
   }, 300);
 
@@ -1233,6 +1290,7 @@ function openAddFoodModal(mealType, opts = {}) {
     const modalContent = ui.$('#modal .modal-content');
     if (state.results.length === 0 && state.savedMeals.length === 0) {
       resultsList.innerHTML = '<div class="no-results">No results found</div>';
+      if (state.settled) resultsList.appendChild(buildAiRow(true));
       return;
     }
     // Saved meals whose name matches float to the top, ahead of single foods
@@ -1284,13 +1342,29 @@ function openAddFoodModal(mealType, opts = {}) {
           nameEl,
           ui.el('span', {
             className: 'result-macros',
-            textContent: `${food.calories} cal · ${food.protein}p · ${food.carbs}c · ${food.fat}f${ui.formatServing(food) ? `  per ${ui.formatServing(food)}` : ''}`,
+            textContent: `${ui.formatMacroLine(food)}${ui.formatServing(food) ? `  per ${ui.formatServing(food)}` : ''}`,
           }),
         ]),
         actions,
       ]);
       resultsList.appendChild(row);
     }
+    if (state.settled) resultsList.appendChild(buildAiRow(false));
+  }
+
+  // "Look it up with AI": prominent when search came up empty, a quiet link under results.
+  function buildAiRow(prominent) {
+    const go = () => startAiTextLookup(mealType, searchInput.value.trim());
+    if (prominent) {
+      return ui.el('button', { className: 'ai-cta', type: 'button', onClick: go }, [
+        ui.el('span', { className: 'ai-cta__title' }, ['Look it up with AI', ui.el('span', { className: 'my-food-badge', textContent: 'AI' })]),
+        ui.el('span', { className: 'ai-cta__sub', textContent: 'Searches the web, fills every field for you' }),
+      ]);
+    }
+    return ui.el('button', { className: 'ai-link ai-link--row', type: 'button', onClick: go }, [
+      'Not finding it? ',
+      ui.el('b', { textContent: 'Look it up with AI' }),
+    ]);
   }
 
   function selectFood(food) {
@@ -1315,8 +1389,23 @@ function openAddFoodModal(mealType, opts = {}) {
     manualNote.textContent = '';
     manualNote.classList.remove('is-warn');
   });
+  // Collapsed behind one quiet row until asked for — the form is eight fields.
+  const manualBody = ui.el('div', { className: 'manual-body is-collapsed' });
+  const manualToggle = ui.el('button', {
+    className: 'show-more-recents',
+    type: 'button',
+    textContent: 'Add manually',
+    onClick: () => {
+      const open = manualBody.classList.toggle('is-collapsed') === false;
+      manualToggle.textContent = open ? 'Hide manual entry' : 'Add manually';
+      if (open) manualBody.querySelector('.input-manual')?.focus();
+    },
+  });
   const manualSection = ui.el('div', { className: 'manual-entry' }, [
-    ui.el('div', { className: 'divider', textContent: '— or add manually —' }),
+    manualToggle,
+    manualBody,
+  ]);
+  [
     ui.el('input', { type: 'text', className: 'input-manual', placeholder: 'Food name', dataset: { field: 'name' } }),
     ui.el('div', { className: 'manual-row' }, [
       ui.el('input', { type: 'number', className: 'input-manual', placeholder: 'Cal', dataset: { field: 'calories' } }),
@@ -1371,7 +1460,7 @@ function openAddFoodModal(mealType, opts = {}) {
         render();
       },
     }),
-  ]);
+  ].forEach(node => manualBody.appendChild(node));
 
   // Saved meals — named combos for this meal type, above recents. Hidden when none.
   // `searchRank` is set only for rows shown as search results (for search_pick).
@@ -1472,7 +1561,7 @@ function openAddFoodModal(mealType, opts = {}) {
                 ui.el('span', { className: 'result-name', textContent: food.name }),
                 ui.el('span', {
                   className: 'result-macros',
-                  textContent: `${food.calories} cal · ${food.protein}p · ${food.carbs}c · ${food.fat}f`,
+                  textContent: ui.formatMacroLine(food),
                 }),
               ]),
               ui.el('div', { className: 'fav-actions' }, [
@@ -1513,7 +1602,7 @@ function openAddFoodModal(mealType, opts = {}) {
               ui.el('span', { className: 'result-name', textContent: fav.name }),
               ui.el('span', {
                 className: 'result-macros',
-                textContent: `${fav.calories} cal · ${fav.protein}p · ${fav.carbs}c · ${fav.fat}f`,
+                textContent: ui.formatMacroLine(fav),
               }),
             ]),
             ui.el('div', { className: 'fav-actions' }, [
@@ -1543,8 +1632,20 @@ function openAddFoodModal(mealType, opts = {}) {
 
   // Assemble modal
   modalBody.appendChild(ui.el('h2', { textContent: `Add to ${ui.capitalize(mealType)}` }));
+  if (addSession && addSession.switchable) {
+    modalBody.appendChild(ui.el('div', { className: 'toggle-group meal-switch' },
+      ['breakfast', 'lunch', 'dinner', 'snacks'].map(mt => ui.el('button', {
+        type: 'button',
+        className: `toggle-btn${mt === mealType ? ' active' : ''}`,
+        textContent: ui.capitalize(mt),
+        onClick: () => {
+          if (mt === mealType) return;
+          openAddFoodModal(mt, { resume: true, switchable: true, query: searchInput.value.trim() || undefined });
+        },
+      }))));
+  }
   // Search row first (sticky), then results immediately below for better UX
-  modalBody.appendChild(ui.el('div', { className: 'search-row', 'data-usage-section': 'add-search' }, [searchInput, scanBtn]));
+  modalBody.appendChild(ui.el('div', { className: 'search-row', 'data-usage-section': 'add-search' }, [searchInput, photoBtn, scanBtn]));
   resultsList.setAttribute('data-usage-section', 'add-results');
   savedMealsHost.setAttribute('data-usage-section', 'add-saved-meals');
   manualSection.setAttribute('data-usage-section', 'add-manual');
@@ -1562,9 +1663,17 @@ function openAddFoodModal(mealType, opts = {}) {
   // Close handlers
   ui.$('#modal-close').onclick = closeModal;
   modal.onclick = (e) => { if (e.target === modal) closeModal(); };
+
+  // Coming back from an AI lookup: restore the search that led there.
+  if (opts.query) {
+    searchInput.value = opts.query;
+    doSearch(opts.query);
+  }
 }
 
 function closeModal() {
+  cancelAiLookup(); // an AI lookup still in flight is abandoned (logged as cancelled)
+  releaseAiPhotoUrl();
   endScan('cancel'); // no-op unless a scan was still in flight
   endAddSession();
   stopActiveCamera();
@@ -2161,151 +2270,445 @@ async function openBarcodeScanner(mealType) {
   }
 }
 
-// ── Photo Analyzer ──
+// ── AI lookup ("Look it up with AI") ──
+//
+// Text: add-sheet CTA -> loading -> review -> add. Photo: camera button -> optional
+// note -> loading -> review -> add. The review sheet is mandatory: nothing the AI
+// returns reaches the day without the user looking at (and being able to edit) it.
+// Every add still goes through logFoodToDay (via 'ai-lookup' | 'ai-photo').
 
-function openPhotoAnalyzer(mealType) {
-  const key = localStorage.getItem('mt_openai_key');
-  if (!key) {
-    showToast('Add your OpenAI key in Goals → AI Food Analysis ✨');
-    return;
-  }
+let aiAbort = null;       // AbortController for the in-flight lookup (Cancel / closeModal)
+let aiPhotoUrl = null;    // object URL for the photo thumbnail
+let aiPhotoInput = null;  // one persistent hidden file input, reused per pick
 
+function cancelAiLookup() {
+  if (aiAbort) { aiAbort.abort(); aiAbort = null; }
+}
+
+function releaseAiPhotoUrl() {
+  if (aiPhotoUrl) { try { URL.revokeObjectURL(aiPhotoUrl); } catch { /* ignore */ } aiPhotoUrl = null; }
+}
+
+function aiSheetHead(mealType) {
+  return ui.el('h2', { textContent: `Add to ${ui.capitalize(mealType)}` });
+}
+
+function openAiSheet(mealType, surface) {
   const modalBody = ui.$('#modal-body');
   modalBody.innerHTML = '';
-  setModalSurface('photo-analyzer');
-  modalBody.appendChild(ui.el('h2', { textContent: `Add to ${ui.capitalize(mealType)}` }));
+  setModalSurface(surface);
+  modalBody.appendChild(aiSheetHead(mealType));
+  return modalBody;
+}
 
-  const statusEl = ui.el('div', { className: 'analyze-status', textContent: 'Opening camera…' });
-  modalBody.appendChild(ui.el('div', { className: 'analyze-loading' }, [
+function showAiLoading(mealType, message, onCancel) {
+  const modalBody = openAiSheet(mealType, 'ai-loading');
+  modalBody.appendChild(ui.el('div', { className: 'analyze-loading', 'data-usage-section': 'ai-loading' }, [
     ui.el('div', { className: 'analyze-spinner' }),
-    statusEl,
+    ui.el('div', { className: 'analyze-status', textContent: message }),
   ]));
   modalBody.appendChild(ui.el('button', {
     className: 'btn-secondary scanner-back',
-    textContent: '← Search instead',
-    onClick: () => openAddFoodModal(mealType, { resume: true }),
+    type: 'button',
+    textContent: 'Cancel',
+    onClick: () => { cancelAiLookup(); onCancel(); },
   }));
-
-  // Hidden file input — no `capture` so user can choose camera or library
-  const fileInput = document.createElement('input');
-  fileInput.type = 'file';
-  fileInput.accept = 'image/*';
-  fileInput.style.display = 'none';
-  document.body.appendChild(fileInput);
-
-  fileInput.onchange = async () => {
-    document.body.removeChild(fileInput);
-    const file = fileInput.files[0];
-    if (!file) { openAddFoodModal(mealType, { resume: true }); return; }
-
-    statusEl.textContent = 'Analyzing your photo…';
-
-    try {
-      const foods = await analyzePhoto(file);
-      showAnalyzeResults(foods, mealType);
-    } catch (err) {
-      if (err.code === 'no_key' || err.code === 'auth_error') {
-        showToast(err.code === 'auth_error' ? 'Invalid API key — check Goals → AI Food Analysis' : 'API key missing');
-        openAddFoodModal(mealType, { resume: true });
-      } else {
-        modalBody.innerHTML = '';
-        setModalSurface('photo-analyzer');
-        modalBody.appendChild(ui.el('h2', { textContent: `Add to ${ui.capitalize(mealType)}` }));
-        modalBody.appendChild(ui.el('p', { className: 'analyze-error', textContent: `Analysis failed: ${err.message}` }));
-        modalBody.appendChild(ui.el('div', { className: 'serving-actions', style: 'margin-top:16px' }, [
-          ui.el('button', { className: 'btn-secondary', textContent: '← Try again', onClick: () => openPhotoAnalyzer(mealType) }),
-          ui.el('button', { className: 'btn-primary',   textContent: 'Search instead', onClick: () => openAddFoodModal(mealType, { resume: true }) }),
-        ]));
-      }
-    }
-  };
-
-  // Slight delay so the modal UI paints before the system sheet appears
-  setTimeout(() => fileInput.click(), 80);
 }
 
-function showAnalyzeResults(foods, mealType) {
-  const modalBody = ui.$('#modal-body');
-  modalBody.innerHTML = '';
-  setModalSurface('analyze-results');
-  modalBody.appendChild(ui.el('h2', { textContent: `Add to ${ui.capitalize(mealType)}` }));
-  modalBody.appendChild(ui.el('p', {
-    className: 'analyze-caption',
-    textContent: `Found ${foods.length} item${foods.length === 1 ? '' : 's'} — adjust servings and confirm:`,
-  }));
-
-  // Per-item state: checked + servings multiplier
-  const states = foods.map(() => ({ checked: true, servings: 1 }));
-
-  const rows = foods.map((food, i) => {
-    const macroEl = ui.el('span', { className: 'analyze-item-macros' });
-
-    function refreshMacros() {
-      const s = states[i].servings;
-      macroEl.textContent = `${Math.round(food.calories * s)} cal · ${Math.round(food.protein * s)}p · ${Math.round(food.carbs * s)}c · ${Math.round(food.fat * s)}f`;
-    }
-    refreshMacros();
-
-    const checkbox = ui.el('input', {
-      type: 'checkbox',
-      className: 'analyze-item-check',
-      checked: true,
-      onChange: (e) => {
-        states[i].checked = e.target.checked;
-        row.classList.toggle('unchecked', !e.target.checked);
-      },
-    });
-
-    const servingsInput = ui.el('input', {
-      type: 'number',
-      className: 'analyze-item-servings',
-      value: '1',
-      min: '0.25',
-      step: '0.25',
-      onInput: (e) => {
-        states[i].servings = parseFloat(e.target.value) || 1;
-        refreshMacros();
-      },
-    });
-
-    const row = ui.el('div', { className: 'analyze-item' }, [
-      checkbox,
-      ui.el('div', { className: 'analyze-item-info' }, [
-        ui.el('span', { className: 'analyze-item-name', textContent: food.name }),
-        ui.el('span', { className: 'analyze-item-portion', textContent: `est. ${food.servingSize} ${food.servingUnit}` }),
-        macroEl,
-      ]),
-      ui.el('div', { className: 'analyze-item-qty' }, [
-        ui.el('span', { className: 'analyze-qty-label', textContent: '×' }),
-        servingsInput,
-      ]),
-    ]);
-    return row;
-  });
-
-  modalBody.appendChild(ui.el('div', { className: 'analyze-results' }, rows));
-  modalBody.appendChild(ui.el('div', { className: 'serving-actions', style: 'margin-top:16px' }, [
+function showAiError(mealType, err, { query = '', onBack, retry } = {}) {
+  const modalBody = openAiSheet(mealType, 'ai-error');
+  modalBody.appendChild(ui.el('p', { className: 'analyze-error', textContent: err.message }));
+  if (err.code === 'signed-out') {
+    modalBody.appendChild(ui.el('p', { className: 'analyze-caption', textContent: 'Tap your profile icon (top right) to sign in.' }));
+  }
+  const canRetry = retry && (err.code === 'failed' || err.code === 'offline');
+  const actions = [
     ui.el('button', {
       className: 'btn-secondary',
-      textContent: '← Try again',
-      onClick: () => openPhotoAnalyzer(mealType),
+      type: 'button',
+      textContent: 'Back',
+      onClick: onBack || (() => openAddFoodModal(mealType, { resume: true, query })),
     }),
+  ];
+  if (canRetry) actions.push(ui.el('button', { className: 'btn-primary', type: 'button', textContent: 'Try again', onClick: retry }));
+  modalBody.appendChild(ui.el('div', { className: 'serving-actions', style: 'margin-top:16px' }, actions));
+}
+
+// ── Text lookup ──
+
+async function startAiTextLookup(mealType, query) {
+  cancelAiLookup();
+  const ctrl = new AbortController();
+  aiAbort = ctrl;
+  const back = () => openAddFoodModal(mealType, { resume: true, query });
+  showAiLoading(mealType, 'Searching the web…', back);
+  try {
+    const items = await lookupFoodText(query, { signal: ctrl.signal });
+    if (ctrl.signal.aborted) return;
+    if (!items.length) {
+      showAiError(mealType, new AiLookupError('empty', "Couldn't find reliable numbers for that. You can add it manually."), { query });
+      return;
+    }
+    showAiReview(items, { mode: 'text', mealType, query, onBack: back });
+  } catch (e) {
+    if (ctrl.signal.aborted || (e && e.code === 'cancelled')) return;
+    showAiError(mealType, e instanceof AiLookupError ? e : new AiLookupError('failed', 'AI lookup failed. Try again, or add it manually.'),
+      { query, retry: () => startAiTextLookup(mealType, query) });
+  } finally {
+    if (aiAbort === ctrl) aiAbort = null;
+  }
+}
+
+// ── Photo lookup ──
+
+function pickAiPhoto(mealType, query, note = '') {
+  if (!fb.getCurrentUser()) {
+    showAiError(mealType, new AiLookupError('signed-out', 'Sign in to use AI lookup.'), { query });
+    return;
+  }
+  if (!aiPhotoInput) {
+    aiPhotoInput = document.createElement('input');
+    aiPhotoInput.type = 'file';
+    aiPhotoInput.accept = 'image/*'; // no `capture`: the user chooses camera or library
+    aiPhotoInput.style.display = 'none';
+    document.body.appendChild(aiPhotoInput);
+  }
+  const input = aiPhotoInput;
+  input.value = '';
+  input.onchange = () => {
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (file) showAiPhotoNote(file, mealType, query, note);
+  };
+  input.click();
+}
+
+// Step between picking a photo and sending it: thumbnail + an optional note.
+// A few words ("beef & veggie stew, about 1½ cups") matter a lot for soups,
+// stews and casseroles, where the ingredients are invisible.
+function showAiPhotoNote(file, mealType, query, note = '') {
+  cancelAiLookup();
+  releaseAiPhotoUrl();
+  aiPhotoUrl = URL.createObjectURL(file);
+  const modalBody = openAiSheet(mealType, 'ai-photo-note');
+
+  const noteInput = ui.el('textarea', {
+    className: 'input-search ai-note-input',
+    rows: '3',
+    maxlength: String(AI_MAX_HINT),
+    placeholder: 'Optional: what’s in it, how much — e.g. beef & veggie stew, about 1½ cups',
+    'aria-label': 'Optional note about the photo',
+  });
+  noteInput.value = note;
+
+  modalBody.appendChild(ui.el('div', { className: 'ai-photo-note', 'data-usage-section': 'ai-photo-note' }, [
+    ui.el('img', { className: 'ai-photo-thumb', src: aiPhotoUrl, alt: 'Your photo' }),
     ui.el('button', {
-      className: 'btn-primary',
-      textContent: 'Add selected',
-      onClick: () => {
-        const toAdd = foods.filter((_, i) => states[i].checked);
-        if (!toAdd.length) { showToast('No items selected'); return; }
-        foods.forEach((food, i) => {
-          if (!states[i].checked) return;
-          logFoodToDay(mealType, { ...food, servings: states[i].servings }, 'photo');
-        });
-        fb.pushDay(currentDate, store.getDay(currentDate));
-        closeModal();
-        render();
-        showToast(`Added ${toAdd.length} item${toAdd.length === 1 ? '' : 's'}`);
-      },
+      className: 'ai-link',
+      type: 'button',
+      textContent: 'Choose a different photo',
+      onClick: () => pickAiPhoto(mealType, query, noteInput.value),
     }),
+    noteInput,
+    ui.el('div', { className: 'serving-actions' }, [
+      ui.el('button', {
+        className: 'btn-secondary',
+        type: 'button',
+        textContent: 'Cancel',
+        onClick: () => { releaseAiPhotoUrl(); openAddFoodModal(mealType, { resume: true, query }); },
+      }),
+      ui.el('button', {
+        className: 'btn-primary',
+        type: 'button',
+        textContent: 'Analyze',
+        onClick: () => startAiPhotoLookup(file, mealType, query, noteInput.value.trim()),
+      }),
+    ]),
+  ]));
+}
+
+async function startAiPhotoLookup(file, mealType, query, note) {
+  cancelAiLookup();
+  const ctrl = new AbortController();
+  aiAbort = ctrl;
+  const back = () => showAiPhotoNote(file, mealType, query, note);
+  showAiLoading(mealType, 'Looking at your photo…', back);
+  try {
+    const items = await lookupFoodPhoto(file, { hint: note, signal: ctrl.signal });
+    if (ctrl.signal.aborted) return;
+    if (!items.length) {
+      showAiError(mealType, new AiLookupError('empty', "Couldn't spot any food in that photo. Try a closer shot, or add a note."), { onBack: back });
+      return;
+    }
+    showAiReview(items, { mode: 'photo', mealType, query, onBack: back });
+  } catch (e) {
+    if (ctrl.signal.aborted || (e && e.code === 'cancelled')) return;
+    showAiError(mealType, e instanceof AiLookupError ? e : new AiLookupError('failed', 'AI lookup failed. Try again, or add it manually.'),
+      { onBack: back, retry: () => startAiPhotoLookup(file, mealType, query, note) });
+  } finally {
+    if (aiAbort === ctrl) aiAbort = null;
+  }
+}
+
+// ── Review sheet ──
+
+// [key, label, unit]. The first four are always numbers (blank -> 0, as in the manual
+// form); the rest are optional and a blank stays UNKNOWN (never coerced to 0).
+const AI_FIELDS = [
+  ['calories', 'Cal', ''], ['protein', 'Protein', 'g'], ['carbs', 'Carbs', 'g'],
+  ['fat', 'Fat', 'g'], ['fiber', 'Fiber', 'g'], ['sodium', 'Sodium', 'mg'],
+  ['addedSugars', 'Added sugar', 'g'], ['saturatedFat', 'Sat fat', 'g'],
+];
+const AI_REQUIRED = new Set(['calories', 'protein', 'carbs', 'fat']);
+
+// Editable 3-column nutrient grid for one item. read() -> numbers (null = unknown).
+function buildAiEditor(item, onChange) {
+  const inputs = {};
+  const cells = AI_FIELDS.map(([key, label, unit]) => {
+    const input = ui.el('input', {
+      type: 'number',
+      className: 'ai-field__input',
+      inputmode: 'decimal',
+      step: 'any',
+      min: '0',
+      placeholder: '—',
+      'aria-label': `${label}${unit ? ` (${unit})` : ''}`,
+    });
+    if (item[key] != null) input.value = String(item[key]);
+    input.addEventListener('input', onChange);
+    inputs[key] = input;
+    return ui.el('label', { className: 'ai-field' }, [
+      ui.el('span', { className: 'ai-field__label', textContent: unit ? `${label} (${unit})` : label }),
+      input,
+    ]);
+  });
+  const read = () => {
+    const out = {};
+    for (const [key] of AI_FIELDS) {
+      const raw = inputs[key].value.trim();
+      const n = raw === '' ? NaN : parseFloat(raw);
+      if (Number.isFinite(n)) out[key] = Math.max(0, n);
+      else out[key] = AI_REQUIRED.has(key) ? 0 : null;
+    }
+    return out;
+  };
+  return { el: ui.el('div', { className: 'ai-fields' }, cells), read };
+}
+
+// "1 cup · from traderjoes.com · high confidence"
+function aiMetaLine(item) {
+  const parts = [ui.formatServing(item) || '1 serving'];
+  const meta = ui.el('div', { className: 'ai-meta' });
+  meta.appendChild(document.createTextNode(parts[0]));
+  const sep = () => meta.appendChild(document.createTextNode(' · '));
+  sep();
+  if (item.source) {
+    meta.appendChild(document.createTextNode('from '));
+    meta.appendChild(ui.el('a', {
+      className: 'ai-source',
+      href: item.source.url,
+      target: '_blank',
+      rel: 'noopener',
+      textContent: item.source.title,
+    }));
+  } else {
+    meta.appendChild(document.createTextNode('AI estimate'));
+  }
+  sep();
+  meta.appendChild(ui.el('span', { className: `ai-conf ai-conf--${item.confidence}`, textContent: `${item.confidence} confidence` }));
+  return meta;
+}
+
+function aiFoodFromItem(item, vals, servings) {
+  const food = {
+    name: item.name,
+    ...(item.brand ? { brand: item.brand } : {}),
+    servingSize: item.servingSize,
+    servingUnit: item.servingUnit,
+    calories: vals.calories,
+    protein: vals.protein,
+    carbs: vals.carbs,
+    fat: vals.fat,
+    servings,
+    source: 'ai',
+    aiConfidence: item.confidence,
+  };
+  for (const key of ['fiber', 'sodium', 'saturatedFat', 'addedSugars']) {
+    if (vals[key] != null) food[key] = vals[key]; // unknown stays absent
+  }
+  if (item.source) food.aiSource = { title: item.source.title, url: item.source.url };
+  return food;
+}
+
+const aiMacroText = (v, s) =>
+  `${Math.round(v.calories * s)} cal · ${Math.round(v.protein * s)}p · ${Math.round(v.carbs * s)}c · ${Math.round(v.fat * s)}f`;
+
+function showAiReview(items, { mode, mealType, query, onBack }) {
+  const modalBody = openAiSheet(mealType, 'ai-review');
+  const via = mode === 'photo' ? 'ai-photo' : 'ai-lookup';
+  const mealLabel = ui.capitalize(mealType);
+  const back = onBack || (() => openAddFoodModal(mealType, { resume: true, query }));
+  const wrap = ui.el('div', { className: 'ai-review', 'data-usage-section': 'ai-review' });
+  modalBody.appendChild(wrap);
+
+  const finish = (count, msg) => {
+    fb.pushDay(currentDate, store.getDay(currentDate));
+    closeModal();
+    render();
+    showToast(msg || `Added ${count} item${count === 1 ? '' : 's'}`);
+  };
+  const aiPill = () => ui.el('span', { className: 'my-food-badge', textContent: 'AI' });
+
+  // ── One item: full review with servings + Save to My Foods ──
+  if (items.length === 1) {
+    const item = items[0];
+    let servings = 1;
+    const preview = ui.el('div', { className: 'serving-preview' });
+    const editor = buildAiEditor(item, () => refresh());
+    const servingsInput = ui.el('input', {
+      type: 'number', className: 'input-servings', value: '1', min: '0.25', step: '0.25', inputmode: 'decimal',
+      onInput: (e) => { servings = parseFloat(e.target.value) > 0 ? parseFloat(e.target.value) : 1; refresh(); },
+    });
+    function refresh() {
+      const v = editor.read();
+      preview.textContent = '';
+      preview.appendChild(ui.el('strong', { textContent: `${Math.round(v.calories * servings)} cal` }));
+      preview.appendChild(document.createTextNode(` · ${Math.round(v.protein * servings)}p · ${Math.round(v.carbs * servings)}c · ${Math.round(v.fat * servings)}f`));
+    }
+    refresh();
+
+    const saveBox = ui.el('input', { type: 'checkbox', id: 'ai-save-to-library' });
+    saveBox.checked = mode === 'text';
+    const dupNote = ui.el('div', { className: 'meal-sheet-note' });
+    let confirmFor = null; // lowercased name already warned about (second Add tap replaces)
+    saveBox.addEventListener('change', () => {
+      confirmFor = null; dupNote.textContent = ''; dupNote.classList.remove('is-warn');
+    });
+
+    const label = item.brand ? `${item.name} (${item.brand})` : item.name;
+    wrap.appendChild(ui.el('h3', { className: 'ai-review__name' }, [label, aiPill()]));
+    wrap.appendChild(aiMetaLine(item));
+    if (item.note) wrap.appendChild(ui.el('p', { className: 'ai-note', textContent: item.note }));
+    wrap.appendChild(editor.el);
+    wrap.appendChild(ui.el('div', { className: 'serving-input-row' }, [
+      ui.el('label', { textContent: 'Servings:' }),
+      servingsInput,
+    ]));
+    wrap.appendChild(preview);
+    wrap.appendChild(ui.el('label', { className: 'save-to-library-label' }, [
+      saveBox,
+      ui.el('span', { textContent: 'Save to My Foods' }),
+    ]));
+    wrap.appendChild(dupNote);
+    wrap.appendChild(ui.el('div', { className: 'serving-actions' }, [
+      ui.el('button', { className: 'btn-secondary', type: 'button', textContent: 'Back', onClick: back }),
+      ui.el('button', {
+        className: 'btn-primary',
+        type: 'button',
+        textContent: `Add to ${mealLabel}`,
+        onClick: () => {
+          const food = aiFoodFromItem(item, editor.read(), servings);
+          let toastMsg = null;
+          if (saveBox.checked) {
+            const key = food.name.trim().toLowerCase();
+            const existing = store.findMyFoodByName(food.name);
+            if (existing && store.isMealTemplate(existing)) {
+              // Never clobber a saved meal: log the food, skip the save.
+              toastMsg = `Added — a saved meal is already named “${food.name}”, so it wasn't saved to My Foods`;
+            } else {
+              if (existing && confirmFor !== key) {
+                confirmFor = key;
+                dupNote.textContent = `You already have ${describeMyFood(existing)}. Tap Add again to replace it, or uncheck “Save to My Foods” to just log it.`;
+                dupNote.classList.add('is-warn');
+                return;
+              }
+              if (existing) store.deleteMyFood(existing.myFoodId);
+              store.saveMyFood({ ...food, servings: 1 });
+              fb.pushMyFoods(store.getMyFoods());
+              toastMsg = 'Added and saved to My Foods';
+            }
+          }
+          logFoodToDay(mealType, food, via, 'ai');
+          finish(1, toastMsg);
+        },
+      }),
+    ]));
+    return;
+  }
+
+  // ── Several items (photo): checklist, each expandable to the same editable fields ──
+  wrap.appendChild(ui.el('p', {
+    className: 'analyze-caption',
+    textContent: `Found ${items.length} items. These are estimates. Check the portions, and edit anything that looks off.`,
+  }));
+  const rows = items.map((item) => ({ item, checked: true, servings: 1, open: false }));
+  const addBtn = ui.el('button', { className: 'btn-primary', type: 'button' });
+  const refreshAdd = () => {
+    const n = rows.filter(r => r.checked).length;
+    addBtn.textContent = n ? `Add ${n} to ${mealLabel}` : 'Nothing selected';
+    addBtn.classList.toggle('is-disabled', n === 0);
+  };
+
+  const list = ui.el('div', { className: 'analyze-results' });
+  rows.forEach((r) => {
+    const macroEl = ui.el('span', { className: 'analyze-item-macros' });
+    const editor = buildAiEditor(r.item, () => refreshRow());
+    const servingsInput = ui.el('input', {
+      type: 'number', className: 'input-servings', value: '1', min: '0.25', step: '0.25', inputmode: 'decimal',
+      onInput: (e) => { r.servings = parseFloat(e.target.value) > 0 ? parseFloat(e.target.value) : 1; refreshRow(); },
+    });
+    r.editor = editor;
+    function refreshRow() { macroEl.textContent = aiMacroText(editor.read(), r.servings); }
+    refreshRow();
+
+    const detail = ui.el('div', { className: 'ai-item__detail hidden' }, [
+      editor.el,
+      ui.el('div', { className: 'serving-input-row' }, [ui.el('label', { textContent: 'Servings:' }), servingsInput]),
+    ]);
+    const toggle = ui.el('button', {
+      className: 'ai-link ai-item__toggle',
+      type: 'button',
+      textContent: 'Edit',
+      'aria-expanded': 'false',
+      onClick: () => {
+        r.open = !r.open;
+        detail.classList.toggle('hidden', !r.open);
+        toggle.textContent = r.open ? 'Done' : 'Edit';
+        toggle.setAttribute('aria-expanded', String(r.open));
+      },
+    });
+    const box = ui.el('input', {
+      type: 'checkbox', className: 'analyze-item-check', 'aria-label': `Include ${r.item.name}`,
+      onChange: (e) => { r.checked = e.target.checked; card.classList.toggle('unchecked', !r.checked); refreshAdd(); },
+    });
+    box.checked = true;
+    const card = ui.el('div', { className: 'ai-item' }, [
+      ui.el('div', { className: 'analyze-item' }, [
+        box,
+        ui.el('div', { className: 'analyze-item-info' }, [
+          ui.el('span', { className: 'analyze-item-name', textContent: r.item.name }),
+          ui.el('span', { className: 'analyze-item-portion', textContent: `est. ${ui.formatServing(r.item) || '1 serving'} · ${r.item.confidence} confidence` }),
+          macroEl,
+        ]),
+        toggle,
+      ]),
+      r.item.note ? ui.el('p', { className: 'ai-note ai-item__note', textContent: r.item.note }) : null,
+      detail,
+    ]);
+    list.appendChild(card);
+  });
+  wrap.appendChild(list);
+  refreshAdd();
+  addBtn.addEventListener('click', () => {
+    const chosen = rows.filter(r => r.checked);
+    if (!chosen.length) { showToast('No items selected'); return; }
+    chosen.forEach(r => logFoodToDay(mealType, aiFoodFromItem(r.item, r.editor.read(), r.servings), via, 'ai'));
+    finish(chosen.length);
+  });
+  addBtn.setAttribute('data-tappable', '');
+  wrap.appendChild(ui.el('div', { className: 'serving-actions', style: 'margin-top:16px' }, [
+    ui.el('button', { className: 'btn-secondary', type: 'button', textContent: 'Back', onClick: back }),
+    addBtn,
   ]));
 }
 

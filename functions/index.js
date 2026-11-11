@@ -15,11 +15,15 @@ const { onRequest } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
+const { getAuth } = require('firebase-admin/auth');
+const Anthropic = require('@anthropic-ai/sdk');
+const ai = require('./lib/ai-lookup');
 
 initializeApp();
 const db = getFirestore();
 
 const SYNC_SECRET = defineSecret('SYNC_SECRET');
+const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : undefined);
@@ -94,5 +98,147 @@ exports.syncWellness = onRequest(
       console.error('wellness write failed', e);
       return res.status(500).json({ error: 'write failed' });
     }
+  }
+);
+
+// ── aiFoodLookup ────────────────────────────────────────────────────────────
+//
+// POST { mode:'text', query } | { mode:'photo', image:<base64>, mediaType, hint? }
+// Authorization: Bearer <Firebase ID token>
+//   → { items:[...], model }
+//
+// Calls Claude (Sonnet 5.5) with the web search server tool; the answer arrives
+// as a strict `report_nutrition` tool call that we only read, never execute.
+// Per-user daily cap (users/{uid}/data/aiQuota) keeps cost bounded. Pure logic
+// lives in lib/ai-lookup.js (unit-tested); this file is the I/O around it.
+
+const LOOKUP_DEADLINE_MS = 100 * 1000; // stay under the 120s function timeout
+
+async function reserveLookup(uid, today) {
+  const ref = db.doc(`users/${uid}/data/aiQuota`);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const { allowed, doc } = ai.reserveQuota(snap.exists ? snap.data() : undefined, today);
+    if (allowed) tx.set(ref, doc);
+    return allowed;
+  });
+}
+
+async function recordUsage(uid, today, usage, refund) {
+  const ref = db.doc(`users/${uid}/data/aiQuota`);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    tx.set(ref, ai.addQuotaUsage(snap.exists ? snap.data() : undefined, today, usage, { refund }));
+  });
+}
+
+/** Run the lookup loop. Returns { items } or { error, status, message }. */
+async function runLookup(client, input, usageOut) {
+  const startedAt = Date.now();
+  const messages = [ai.buildUserMessage(input)];
+  let continuations = 0;
+  let retriedForTool = false;
+
+  for (;;) {
+    if (Date.now() - startedAt > LOOKUP_DEADLINE_MS) {
+      return { status: 502, message: 'The lookup took too long. Please try again.' };
+    }
+    const response = await client.beta.messages.create(ai.buildRequestParams(messages));
+    const u = ai.sumUsage(usageOut, response.usage);
+    usageOut.inputTokens = u.inputTokens; usageOut.outputTokens = u.outputTokens; usageOut.webSearches = u.webSearches;
+
+    const result = ai.classifyResponse(response);
+    if (result.kind === 'items') {
+      return { items: ai.normalizeItems(result.input), model: response.model };
+    }
+    if (result.kind === 'refusal') {
+      console.error('aiFoodLookup refusal', result.category);
+      return { status: 422, message: "The AI couldn't help with that one. Try rewording it, or add it manually." };
+    }
+    if (result.kind === 'max_tokens') {
+      console.error('aiFoodLookup max_tokens');
+      return { status: 502, message: 'The answer was too long to finish. Try a simpler description.' };
+    }
+    if (result.kind === 'pause') {
+      // Server-tool loop hit its iteration limit: re-send with the assistant turn appended.
+      if (++continuations > ai.MAX_CONTINUATIONS) {
+        return { status: 502, message: 'The lookup took too long. Please try again.' };
+      }
+      messages.push({ role: 'assistant', content: ai.echoableContent(response.content) });
+      continue;
+    }
+    // no_tool: finished without calling report_nutrition. Ask once.
+    if (retriedForTool) {
+      console.error('aiFoodLookup: no report_nutrition call after retry');
+      return { status: 502, message: "The AI didn't return a result. Please try again." };
+    }
+    retriedForTool = true;
+    const echoed = ai.echoableContent(response.content);
+    if (echoed.length) messages.push({ role: 'assistant', content: echoed });
+    messages.push(ai.buildRetryMessage());
+  }
+}
+
+exports.aiFoodLookup = onRequest(
+  {
+    region: 'us-central1',
+    secrets: [ANTHROPIC_API_KEY],
+    cors: ['https://princenightshade.github.io', 'http://localhost:3000'],
+    timeoutSeconds: 120,
+    memory: '512MiB',
+    maxInstances: 3,
+  },
+  async (req, res) => {
+    if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
+
+    // 1) Auth — Firebase ID token.
+    const m = /^Bearer (.+)$/.exec(req.get('Authorization') || '');
+    if (!m) return res.status(401).json({ error: 'unauthorized', message: 'Sign in to use AI lookup.' });
+    let uid;
+    try {
+      uid = (await getAuth().verifyIdToken(m[1])).uid;
+    } catch (e) {
+      return res.status(401).json({ error: 'unauthorized', message: 'Sign in to use AI lookup.' });
+    }
+
+    // 2) Input.
+    const v = ai.validateInput(req.body);
+    if (!v.ok) return res.status(400).json({ error: 'bad_request', message: v.error });
+
+    // 3) Quota — reserve one lookup (refunded if the model call fails).
+    const today = ai.quotaDate();
+    try {
+      if (!(await reserveLookup(uid, today))) {
+        return res.status(429).json({
+          error: 'quota',
+          message: `You've used today's ${ai.DAILY_CAP} AI lookups. They reset at midnight Pacific.`,
+        });
+      }
+    } catch (e) {
+      console.error('aiFoodLookup quota error', e);
+      return res.status(500).json({ error: 'quota_failed', message: 'Something went wrong. Please try again.' });
+    }
+
+    // 4) Ask Claude.
+    const usage = { inputTokens: 0, outputTokens: 0, webSearches: 0 };
+    let outcome;
+    try {
+      const client = new Anthropic({ apiKey: ANTHROPIC_API_KEY.value(), maxRetries: 1, timeout: 60 * 1000 });
+      outcome = await runLookup(client, v.value, usage);
+    } catch (e) {
+      // Log details server-side only; never return raw errors.
+      console.error('aiFoodLookup model error', e && e.status, e && e.message);
+      outcome = { status: 502, message: 'The AI lookup failed. Please try again.' };
+    }
+
+    const failed = !outcome.items;
+    try {
+      await recordUsage(uid, today, usage, failed);
+    } catch (e) {
+      console.error('aiFoodLookup usage write failed', e);
+    }
+
+    if (failed) return res.status(outcome.status).json({ error: 'lookup_failed', message: outcome.message });
+    return res.json({ items: outcome.items, model: outcome.model });
   }
 );

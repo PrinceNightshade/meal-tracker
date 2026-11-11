@@ -1,12 +1,11 @@
 // firebase.js — Auth + Firestore sync
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect,
-  getRedirectResult, signOut, onAuthStateChanged }
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, collection, getDocs }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import { DEFAULT_GOALS } from './store.js';
+import { DEFAULT_GOALS, markDirty, clearDirty, isDirty, getDirty } from './store.js';
 import { logError } from './errorlog.js';
 
 const firebaseConfig = {
@@ -48,8 +47,12 @@ export async function signInWithGoogle() {
   }
 }
 
-// No-op kept for API compatibility — redirect flow removed
-export async function handleRedirectResult() {}
+// Fresh Firebase ID token for authenticating calls to our Cloud Functions
+// (e.g. aiFoodLookup). Null when signed out.
+export async function getIdToken() {
+  if (!currentUser) return null;
+  return currentUser.getIdToken();
+}
 
 export async function signOutUser() {
   await signOut(auth);
@@ -82,20 +85,22 @@ export async function pullFromCloud(store) {
       getDoc(userDoc('data/diag')),
     ]);
 
-    if (profileSnap.exists()) store.saveProfile(profileSnap.data());
+    // A doc with an unconfirmed local change (see "Unsynced-change tracking" in
+    // store.js) is NOT replaced by the cloud copy — it's re-pushed below instead.
+    if (profileSnap.exists() && !isDirty('profile')) store.saveProfile(profileSnap.data());
     // Merge cloud goals with defaults to fill in any missing fields (e.g., addedSugars)
-    if (goalsSnap.exists()) {
+    if (goalsSnap.exists() && !isDirty('goals')) {
       const cloudGoals = goalsSnap.data();
       store.saveGoals({ ...DEFAULT_GOALS, ...cloudGoals });
     }
-    if (weightSnap.exists()) {
+    if (weightSnap.exists() && !isDirty('weight')) {
       store.replaceWeight(weightSnap.data());
     }
-    if (favSnap.exists()) {
+    if (favSnap.exists() && !isDirty('favorites')) {
       const { items } = favSnap.data();
       if (items) store.replaceFavorites(items);
     }
-    if (myFoodsSnap.exists()) {
+    if (myFoodsSnap.exists() && !isDirty('myfoods')) {
       const { items } = myFoodsSnap.data();
       if (items) store.replaceMyFoods(items);
     }
@@ -110,7 +115,9 @@ export async function pullFromCloud(store) {
 
     // Pull days
     const daysSnap = await getDocs(collection(db, 'users', currentUser.uid, 'days'));
-    daysSnap.forEach(d => store.saveDay(d.id, d.data()));
+    const cloudDays = {};
+    daysSnap.forEach(d => { cloudDays[d.id] = d.data(); });
+    const daysToPush = store.mergeCloudDays(cloudDays);
 
     // Pull wellness (movement + sleep). Written by the nightly sync worker and
     // by manual import; kept in its own collection, separate from `days`.
@@ -120,6 +127,15 @@ export async function pullFromCloud(store) {
       wellnessSnap.forEach(d => { wellness[d.id] = d.data(); });
       store.replaceAllWellness(wellness);
     }
+
+    // Re-send whatever never reached the server last time.
+    daysToPush.forEach(date => pushDay(date, store.getDay(date)));
+    const dirty = getDirty();
+    if ('profile' in dirty) pushProfile(store.getProfile());
+    if ('goals' in dirty) pushGoals(store.getGoals());
+    if ('weight' in dirty) pushWeight(store.getAllWeightEntries());
+    if ('favorites' in dirty) pushFavorites(store.getFavorites());
+    if ('myfoods' in dirty) pushMyFoods(store.getMyFoods());
   } catch (e) {
     console.warn('Cloud pull failed:', e);
     logError('pull from cloud', e);
@@ -135,34 +151,39 @@ function pushFailed(label, e) {
   logError(`push ${label}`, e);
 }
 
-export function pushProfile(data) {
+// Every push marks its key dirty first and clears the mark only when the
+// server confirms that exact write. Signed out, the mark simply stays, so the
+// change goes up at the next sign-in.
+function trackedPush(key, label, makeRef, data) {
+  const token = markDirty(key);
   if (!currentUser) return;
-  setDoc(userDoc('data/profile'), data).catch(e => pushFailed('profile', e));
+  setDoc(makeRef(), data)
+    .then(() => clearDirty(key, token))
+    .catch(e => pushFailed(label, e));
+}
+
+export function pushProfile(data) {
+  trackedPush('profile', 'profile', () => userDoc('data/profile'), data);
 }
 
 export function pushGoals(data) {
-  if (!currentUser) return;
-  setDoc(userDoc('data/goals'), data).catch(e => pushFailed('goals', e));
+  trackedPush('goals', 'goals', () => userDoc('data/goals'), data);
 }
 
 export function pushWeight(allEntries) {
-  if (!currentUser) return;
-  setDoc(userDoc('data/weight'), allEntries).catch(e => pushFailed('weight', e));
+  trackedPush('weight', 'weight', () => userDoc('data/weight'), allEntries);
 }
 
 export function pushFavorites(items) {
-  if (!currentUser) return;
-  setDoc(userDoc('data/favorites'), { items }).catch(e => pushFailed('favorites', e));
+  trackedPush('favorites', 'favorites', () => userDoc('data/favorites'), { items });
 }
 
 export function pushMyFoods(items) {
-  if (!currentUser) return;
-  setDoc(userDoc('data/myfoods'), { items }).catch(e => pushFailed('myfoods', e));
+  trackedPush('myfoods', 'myfoods', () => userDoc('data/myfoods'), { items });
 }
 
 export function pushDay(date, dayData) {
-  if (!currentUser) return;
-  setDoc(doc(db, 'users', currentUser.uid, 'days', date), dayData).catch(e => pushFailed('day', e));
+  trackedPush(`day:${date}`, 'day', () => doc(db, 'users', currentUser.uid, 'days', date), dayData);
 }
 
 // Wellness records live in their own collection (see wellness.js). The nightly

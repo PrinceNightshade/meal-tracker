@@ -43,6 +43,9 @@ Theme toggle and auth controls live in a single bottom-sheet opened from the top
 **Multi-add from recents/favorites.**
 Each row in the recents/favorites sections shows a checkbox. Selecting any row reveals a sticky bottom action bar (`.multi-add-bar`) inside the modal: "N selected | Clear | Add N to Breakfast." Bulk-add closes the modal after pushing all items. Tapping the row body (anywhere except the checkbox or X) still goes straight to the serving picker for the single-add flow.
 
+**Wellness (movement + sleep) is SHELVED as of Nov 2026.**
+The Apple Health hookup never got working on Eric's phone, so the wellness UI is hidden behind `WELLNESS_UI = false` in `app.js` (Daily strip + Goals "Wellness Data" section). `js/wellness.js`, the opportunity detectors (which stay silent with no data) and the deployed `syncWellness` function are left in place. The wellness notes below describe the design if it's ever revived — don't build on them or surface wellness in new UI until then.
+
 **Wellness expansion: movement + sleep from Apple Health, not Garmin directly.**
 The app is evolving from a meal tracker into a rounded wellness tracker (food + movement + sleep). Garmin has no consumer API and the browser can't read it (CORS + credentials), so we do **not** integrate Garmin directly. Instead we ingest from **Apple Health as the aggregation layer** — Garmin (or any watch) already writes to it. The chosen pipe: `Apple Health → nightly iOS Shortcuts automation → a small HTTP endpoint (a ~30-line Cloud Function w/ shared secret) → Firestore → PWA reads it`. This makes the underlying device swappable forever and keeps the app itself backendless (the endpoint is a thin worker, not an app backend). Chosen over GitHub Actions + `python-garminconnect`, which is simpler to stand up but Garmin-locked, credential-bearing, and ToS-gray/fragile.
 
@@ -67,6 +70,19 @@ A saved meal (e.g. "Oatmeal+") is a template stored inside My Foods (`mt_myfoods
 
 **Usage instrumentation is opt-in; the error log is always on.**
 `js/usage.js`: `track(type, props)` records events only when `goals.usageEnabled` is true (the "Record how I use the app" switch in Goals, default **off**, syncs with goals). Events `{ t, type, v, ...props }` buffer per local day in `mt_usage_<date>` and flush to `users/{uid}/usage/<date>_<deviceId>` (per-device docs so phone + laptop never clobber). `v` = the deployed build SHA (read from the SW cache name). When enabled, every logged food also gets `addedAt` + `via` (search / recent / favorite / saved-meal / scan / manual / multi-add) through the single `logFoodToDay` funnel in `app.js`. Instrumented: sessions, tabs, date nav, carousel slide, footer toggle, add-sheet opens, food adds, search pick/abandon, saved meals, scanner outcomes, favorites, recent dismissals, edits/removals, goal changes (field names only, never values). **Gesture signals** (`js/gestures.js`, same opt-in): section dwell/returns, dead scrolls (vertical drag, nothing scrolled; edge top/bottom/none) and dead taps (tap on a non-interactive element) accumulate in memory and go out as ONE `gestures` event per session (on hide or when the toggle goes off). Regions are named with `data-usage-section`, notable non-interactive elements with `data-usage-el`, sheet screens via `setModalSurface()`; `ui.el()` marks any element given an `on*` handler `data-tappable` (elements wired with a bare `addEventListener` must set it by hand). Styling alone (`cursor: pointer`) deliberately does **not** count as interactive — phones have no cursor, so a pointer-styled element with no handler (streak pill, carousel dots) is a genuine "looks tappable, does nothing" dead tap. Section/element names only — never pixels or text. `js/errorlog.js` is **always on and carries no personal data**: global errors + explicit `logError(context, err)` (Firebase push failures, USDA/Open Food Facts failures, scanner errors), scrubbed of query strings/emails, deduped with a `count`, 50-entry ring buffer → `users/{uid}/errors/<deviceId>`. Any new add path must go through `logFoodToDay`; any new failure path should call `logError`. The July visibility probe (`initVisibilityLog`/`pushDiag`) is retired — only its `data/diag` → `mt_vis_log_cloud` pull remains until that history is analyzed.
+
+**AI food lookup goes through our own Cloud Function, never the client.**
+When search doesn't find a food (or from the camera button), the app calls `aiFoodLookup` (Cloud Function, us-central1) with the user's Firebase ID token; the function verifies it, enforces a per-user daily cap (40, `users/{uid}/data/aiQuota`, which also accumulates token/search usage for cost visibility), and calls the Claude API with the key from Secret Manager (`ANTHROPIC_API_KEY` — never in the client, never in git). Model **`claude-sonnet-5-5`** (owner's choice; effort `medium`; thinking left at its default — `{type:"disabled"}` 400s on this model), with the `web_search_20260209` server tool for text lookups and server-side refusal fallback (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`). Results come back through a **strict `report_nutrition` tool** with `tool_choice: auto` — not `output_config.format` (incompatible with web-search citations), and forced `tool_choice` 400s on Sonnet 5.5; a missing call gets one retry. `pause_turn` is continued append-only; after a mid-output fallback, only the pre-boundary internal blocks are omitted per the docs (`echoableContent`). Pure logic + prompt live in `functions/lib/ai-lookup.js` (tested by `tests/ai-lookup.test.js`). Photos are resized client-side (1280px JPEG) and can carry an optional user note (`hint`), which the prompt treats as more reliable than the picture (stews, soups). **Nothing is ever auto-added:** results open a review sheet with editable fields (blank = unknown, never 0), an "AI" pill, confidence and source; foods are tagged `source:'ai'` with `aiConfidence`/`aiSource` and logged via `logFoodToDay` (`via: 'ai-lookup' | 'ai-photo'`). Client: `js/ai-lookup.js`.
+
+**Sync never overwrites an unconfirmed local change.**
+Every `fb.push*` marks its key dirty in `mt_dirty` (`day:<date>`, `weight`, `goals`, `profile`, `favorites`, `myfoods`) and clears the mark only when the server confirms that exact write (token-matched). `store.saveDay` stamps `updatedAt` on every local change. On pull, `store.mergeCloudDays` (one write for all days) keeps a dirty local day unless the cloud copy is newer, dirty singleton docs are not replaced, and everything still dirty is re-pushed. So an edit made offline, or just before iOS kills the PWA, survives the next launch. Cloud days must come in through `mergeCloudDays`, never `saveDay` (which would stamp them as local edits). Wellness is not covered (it's written server-side). Tests: `tests/sync.test.js`.
+
+**Days are one cached blob.** `mt_days` is parsed once and reused while the stored string is unchanged; `getDay` returns a copy. A failed localStorage write (quota) is reported through `store.setStorageErrorHandler` (toast + error log), never swallowed.
+
+**Per-serving values may be fractions — round at display.** Editing a logged food stores total ÷ servings, so any list that prints macros uses `ui.formatMacroLine`.
+
+**Daily is compact; the weekly view lives on Trends (Nov 2026).**
+Three tabs: **Daily · Trends · You** (`currentView` = `daily | trends | goals`; "You" is the old Goals view), plus a persistent **Log** button (`#btn-log`, `.log-fab`) beside the nav that opens the add sheet on the time-of-day meal (`mealForNow`) with a meal switcher. Daily's hero is one short card (`ui.renderDailySummary`): calorie ring beside the four headline macros as lines (`.macro-card--line` — same classes/colour rules as the cards, each keeps value / goal / bar; bloom turns the bar and number green), carbs/fat footer under it. There is **no carousel** any more. Day arrows (`#btn-prev` / `#btn-next`) are static buttons in the header, hidden off Daily. Water + Scan sit in a quiet row under the meals. Trends (`renderTrends`) = opportunity statement → weight (weigh-in, projection, stats, chart) → 7-day bars for protein / fiber / sodium (`ui.getWeekBars` / `renderWeekBars`; an unlogged day is an empty stub, sodium under goal on incomplete data is "unknown" not green) → weigh-in log. It always covers the week ending today. The lesson from the Sep revert still holds and is why this layout exists: macro progress + fast logging stay above the fold.
 
 **UI/UX guiding principle: breathe freely.**
 Favor whitespace and reduce competing elements. When in doubt, remove chrome rather than add toggles. Examples: "Today" hides when on today; date drops the year in the header; whole empty meal cards are tappable instead of relying on the small "+ Add" button alone; tap targets ≥44pt for one-handed use.
@@ -154,8 +170,8 @@ Run through these checks in the live preview server or on deployed staging:
 
 **App Shell**
 - [ ] App loads without errors (cold start, private mode)
-- [ ] All three nav tabs work (Daily, Weight, Goals)
-- [ ] Date navigation works (prev/next/today)
+- [ ] All three nav tabs work (Daily, Trends, You) and the Log button opens the add sheet from each
+- [ ] Date navigation works (header prev/next/today; arrows hidden on Trends and You)
 - [ ] Theme switching works (light/dark/purple)
 
 **Core User Flows**
@@ -167,10 +183,10 @@ Run through these checks in the live preview server or on deployed staging:
 
 **Data Display**
 - [ ] Calorie ring renders and updates
-- [ ] Macro cards render: BUILD TOWARD (Protein, Fiber) and KEEP UNDER (Sugar, Sodium)
+- [ ] Macro lines render beside the ring: BUILD TOWARD (Protein, Fiber) and KEEP UNDER (Sugar, Sodium)
 - [ ] Carbs/fat footer shows, expands on tap (Carbs, Fat, Saturated fat), and escalates when out of range
 - [ ] Protein/Fiber bloom when they reach goal (and nothing else does)
-- [ ] Carousel/swipe functionality works (if present)
+- [ ] Trends renders: opportunity card, weight, 7-day bars (protein / fiber / sodium), weigh-in log
 - [ ] All text renders without overflow or truncation
 
 **Service Worker & Updates**
@@ -209,13 +225,20 @@ Run through these checks in the live preview server or on deployed staging:
 
 ## Feature backlog
 
-### Wellness expansion (in progress — food + movement + sleep)
+### Wellness expansion (SHELVED Nov 2026 — UI hidden; see "Wellness is SHELVED" above)
 - [x] **Phase 1 — data model + manual import.** `js/wellness.js` (CRUD, range/stats, CSV/JSON parser), Firestore `wellness` collection sync (`pushWellness` + pull), "Wellness Data" import section in Goals. Ships the data layer so the UI can be built before the sync is wired.
 - [x] **Phase 2 — opportunity-statement engine + wider-window UI.** `js/opportunity.js` ranks insights across food/movement/sleep over a trailing-7d window (detectors: sleep→calories cross-signal, short-sleep week, steps-down, low-movement week, calories-over, protein-short, + positive fallback; cross-signal ranks highest and uses all history for sample size). Surfaced as carousel slide 2 (`renderOpportunityCard`, replacing the old random-height insight card) + a movement/sleep strip (`renderWellnessStrip`) on Daily. Context only — no "calories earned." Degrades gracefully with no wellness data (strip becomes a tap-through-to-import hint).
 - [~] **Phase 3 — auto-sync via Apple Health (backend DEPLOYED & verified Sep 2026; only the Shortcut remains).** `functions/syncWellness` (gen2, **Node 22**, us-central1): POST + `X-Sync-Secret` shared secret, merge-writes `users/{uid}/wellness/{date}` via Admin SDK (shape matches `pullFromCloud`). Live at `https://us-central1-meal-tracker-f3bea.cloudfunctions.net/syncWellness`. Blaze enabled; `SYNC_SECRET` set in Secret Manager; deploy verified with curl (valid→ok, wrong secret→401, merge works). App surfaces the Firebase uid ("Sync ID") in Goals → Wellness Data. **Nightly STEPS sync is LIVE** (iOS Shortcut sends steps+source; date omitted → server defaults to yesterday UTC). Host: Cloud Function over Cloudflare Worker (one ecosystem, ~$0 free tier). **Sleep deferred** to a focused follow-up (Garmin writes sleep as stages, and a 3am run mid-sleep + broad window over-counts; plan: ~8am run, ~12h window, span onset→wake, record vs yesterday — details in memory `project_wellness_expansion`).
 - [~] **Layout rethink → opportunity-first home (Sep 2026) — REVERTED Sep 15 2026.** Shipped a Daily view where the opportunity statement owned the top and intake shrank to a bare macro micro-row, pushing logging below the fold. In practice this **regressed the macros display** (lost goal + progress per macro — the whole point for a macro tracker) and **dropped engagement** (logging buried). Reverted `a2b173c` to restore the meal-first home: the big calorie ring + 4-up macro cards (value/goal/progress) as the hero, Log/Scan/Water action row up front, opportunity kept as swipeable carousel slide 2, wellness strip below. Weight-tracker fixes + wellness backend/data kept. Lesson: for a macro tracker, macro progress + fast logging must stay above the fold; don't demote the core loop for a secondary insight.
 - [~] **Smart logging suggestions (Sep 2026) — REVERTED Sep 15 2026 (rolled back with `a2b173c`).** `js/suggest.js` (currentMealSlot + getSmartSuggestions: usual-combo detection + frequency/recency ranking) and the home quick-log card were removed with the opportunity-first revert. The idea still has merit — revisit by wiring suggestions into the **add-food sheet** (not a home card that competes with the macro hero), and consider the "shore up my macros" gap-filler dinner suggestion Eric floated. `suggest.js` recoverable from git history (commit `a2b173c`).
 - [x] **Weight tracker rework (bugs, not cosmetics).** EMA **trend line** (`getWeightSeries`, alpha 0.25) is now the primary signal; `getWeightProjection` uses a 21-day recent-window least-squares slope on the trend instead of the old 2-point all-time slope; `getWeightStats` 7-day change compares to the entry *nearest* 7 days ago (suppressed under ~4 days old) and reports trend-based current/change; chart draws faint raw dots + accent trend line + dashed goal line; stat date formatted. Weigh-in already inline. Done Sep 2026.
+
+### Recently Completed (Nov 2026 — sync safety, compact Daily, Trends)
+- [x] Sync no longer overwrites unconfirmed local edits (dirty tracking + `updatedAt`); days blob cached; storage-full surfaced
+- [x] Compact Daily hero, persistent Log button, Trends tab (replaces Weight), Goals tab renamed "You"
+- [x] Add sheet: Log opens on the time-of-day meal with a switcher; manual form collapsed; macro lines rounded
+- [x] Wellness UI shelved behind `WELLNESS_UI`
+- [ ] **Deferred:** split `app.js` by sheet; make the SW path relative so it registers on localhost; move date helpers out of `ui.js`
 
 ### High priority
 - [ ] **Open Food Facts text search is down (OFF-side, Oct 2026).** `world.openfoodfacts.org/cgi/search.pl` and `/api/v2/search` both return 503 with no CORS header, so the OFF half of phase-2 search returns nothing (local `COMMON_FOODS` + USDA still work; barcode lookup via `/api/v2/product` is fine). OFF's replacement, `search.openfoodfacts.org` (search-a-licious), returns data but sends no `Access-Control-Allow-Origin`, so the browser can't call it directly. Re-check periodically; if it stays down, options are a tiny proxy (the existing Cloud Function could host it) or dropping OFF text search.
@@ -233,10 +256,14 @@ Run through these checks in the live preview server or on deployed staging:
 
 ### Under Evaluation / someday
 - [ ] **Photo-first UX pivot** — consolidate barcode scanning + plate image recognition into a single unified camera workflow. Trade-off: reduced friction for common meals vs. offline capability loss and accuracy dependency. See discussion in session notes.
-- [ ] AI plate photo analysis (built, functionality exists in `js/api.js` `analyzePhoto()` and commented-out UI in `js/app.js`)
 - [ ] Social / friend leaderboard
 - [ ] Apple Health / Google Fit integration — **weight sync only**, explicitly NOT calorie-burn import. Crediting exercise calories triggers the well-documented compensation effect (people overestimate burn 2–4x and the resulting "earned it" snack flips a deficit day into a surplus). The app is intentionally one-sided: precise about intake, silent about burn.
 - [ ] Macro targets by meal type (not just daily totals)
+
+### Recently Completed (Oct 2026 — AI food lookup)
+- [x] "Look it up with AI" when search comes up short (prominent on zero results, quiet "Not finding it?" row otherwise) + a camera button for photo estimates with an optional note — via the `aiFoodLookup` Cloud Function (Claude Sonnet 5.5 + web search), mandatory review sheet, per-user daily cap
+- [x] Removed the paused OpenAI photo analyzer (client-held key in localStorage) — superseded
+- [ ] **Deferred:** name isn't editable on the review sheet; multi-item photo results have no "Save to My Foods"
 
 ### Recently Completed (Oct 2026 — usage instrumentation + error log)
 - [x] Opt-in usage recording (Goals → "Record how I use the app", off by default): sessions, how foods are added, search picks/abandons, feature taps; foods stamped with `addedAt` + `via`. Per-device daily docs under the user's own account.

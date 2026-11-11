@@ -251,26 +251,7 @@ input, select, textarea { font-size: max(16px, 1em); }
    Pinned to the ring's vertical center (20px card padding + half of the
    120px ring = 80px), NOT the card's 50% — the card grew taller with the
    3+2 macro grid, which would otherwise drop these onto the top macro row. */
-.daily-summary__nav {
-  position: absolute;
-  top: 80px;
-  transform: translateY(-50%);
-  width: 36px; height: 36px;
-  border-radius: 100px;
-  background: var(--surface-2);
-  border: 1px solid var(--hair);
-  color: var(--ink-2);
-  display: flex; align-items: center; justify-content: center;
-  cursor: pointer;
-  z-index: 2;
-  font-size: 22px; line-height: 1;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
-}
-.daily-summary__nav:hover,
-.daily-summary__nav:active { background: var(--surface); color: var(--ink); border-color: var(--accent-dim); }
-.daily-summary__nav:disabled { opacity: 0.25; cursor: default; }
-.daily-summary__nav--prev { left: 10px; }
-.daily-summary__nav--next { right: 10px; }
+/* (day arrows now live in the header: .date-nav__arrow) */
 
 /* ── Rings ────────────────────────────────────────────────────────── */
 
@@ -420,46 +401,7 @@ input, select, textarea { font-size: max(16px, 1em); }
   letter-spacing: 0.2px;
 }
 
-/* ── Carousel dots ────────────────────────────────────────────────── */
-
-.carousel-wrapper {
-  display: flex; flex-direction: column; gap: 8px;
-}
-.daily-carousel {
-  display: flex;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  scroll-behavior: smooth;
-  gap: 0;
-  -ms-overflow-style: none; scrollbar-width: none;
-}
-.daily-carousel::-webkit-scrollbar { display: none; }
-.carousel-card {
-  flex: 0 0 100%;
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
-}
-
-.carousel-dots {
-  display: flex; gap: 6px;
-  justify-content: center;
-  margin: 4px 0;
-}
-.carousel-dot {
-  width: 5px; height: 5px;
-  border-radius: 100px; background: var(--hair);
-  transition: width 0.2s;
-  cursor: pointer;
-}
-.carousel-dot.active {
-  width: 16px; background: var(--accent);
-  box-shadow: 0 0 6px var(--accent-glow);
-}
-/* legacy dot class (used in scroll handler) */
-.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hair); cursor: pointer; transition: all 0.3s ease; }
-.dot.active { background: var(--accent); width: 8px; height: 8px; }
-
-/* ── Insight card (carousel slide 2) ──────────────────────────────── */
+/* ── Insight card (top of Trends) ────────────────────────────────── */
 
 .insight-card {
   background:
@@ -1074,7 +1016,6 @@ input, select, textarea { font-size: max(16px, 1em); }
   font-weight: 700; letter-spacing: 0.3px;
   box-shadow: 0 0 20px var(--accent-glow);
 }
-.nav-btn:not(.active) .nav-label { display: none; }
 .nav-icon { width: 16px; height: 16px; display: inline-flex; }
 
 /* ── Toggle group (segmented control) ─────────────────────────────── */
@@ -1314,6 +1255,10 @@ input, select, textarea { font-size: max(16px, 1em); }
   text-align: center; color: var(--ink-3); font-size: 13px;
   margin: 14px 0 10px; font-family: var(--font-mono); letter-spacing: 0.4px;
 }
+.manual-body.is-collapsed { display: none; }
+.manual-entry .show-more-recents { min-height: 44px; }
+.meal-switch { margin: 0 0 12px; }
+.meal-switch .toggle-btn { flex: 1; min-height: 40px; padding-left: 4px; padding-right: 4px; }
 .manual-row {
   display: grid; grid-template-columns: 1fr 1fr 1fr 1fr;
   gap: 6px; margin-bottom: 10px;
@@ -1439,6 +1384,60 @@ input, select, textarea { font-size: max(16px, 1em); }
   background: var(--bg); color: var(--ink);
 }
 
+/* ── AI lookup (add-sheet rows, photo note, review sheet) ─────────── */
+
+/* Quiet by default: a link-style row under results. Prominent only on zero results. */
+.ai-link {
+  background: none; border: none; padding: 6px 2px; cursor: pointer;
+  font-family: var(--font); font-size: 13px; color: var(--ink-3);
+}
+.ai-link b { color: var(--ink); font-weight: 600; }
+.ai-link--row { display: block; width: 100%; min-height: 44px; text-align: center; margin-top: 4px; }
+.ai-cta {
+  display: flex; flex-direction: column; gap: 3px; align-items: flex-start;
+  width: 100%; margin: 10px 0 4px; padding: 14px 16px; text-align: left;
+  background: var(--accent-soft); color: var(--ink);
+  border: 1px solid var(--accent-dim, var(--hair)); border-radius: 14px;
+  font-family: var(--font); cursor: pointer;
+}
+.ai-cta__title { font-size: 15px; font-weight: 700; }
+.ai-cta__sub { font-size: 13px; color: var(--ink-2); }
+
+.ai-photo-note { display: flex; flex-direction: column; gap: 10px; }
+.ai-photo-thumb {
+  display: block; width: 100%; max-height: 220px; object-fit: cover;
+  border-radius: 14px; border: 1px solid var(--hair); background: var(--surface-2);
+}
+.ai-photo-note .ai-link { align-self: flex-start; }
+.ai-note-input { width: 100%; box-sizing: border-box; resize: none; line-height: 1.4; font-size: 16px; }
+
+.ai-review__name { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; font-size: 16px; margin-bottom: 4px; font-family: var(--font); color: var(--ink); }
+.ai-meta { font-size: 13px; color: var(--ink-3); margin-bottom: 8px; }
+.ai-source {
+  display: inline-block; max-width: 11em; vertical-align: bottom;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink-2); text-decoration: underline;
+}
+.ai-conf--high { color: var(--good); }
+.ai-conf--medium { color: var(--warn); }
+.ai-conf--low { color: var(--over); }
+.ai-note { font-size: 12px; color: var(--ink-2); line-height: 1.45; margin: 0 0 10px; }
+.ai-fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 6px; margin-bottom: 12px; }
+.ai-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ai-field__label { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-field__input {
+  width: 100%; box-sizing: border-box; padding: 8px 8px;
+  border: 1px solid var(--hair); border-radius: 8px;
+  font-size: 16px; font-family: var(--font-mono);
+  background: var(--bg); color: var(--ink);
+}
+.ai-item { display: flex; flex-direction: column; gap: 6px; }
+.ai-item.unchecked .analyze-item { opacity: 0.4; }
+.ai-item__toggle { flex-shrink: 0; min-width: 44px; min-height: 44px; }
+.ai-item__note { padding: 0 4px; margin: 0; }
+.ai-item__detail { padding: 4px 4px 0; }
+.ai-item__detail.hidden { display: none; }
+
 /* ── Food details modal ───────────────────────────────────────────── */
 
 .food-modal { display: flex; flex-direction: column; gap: 16px; }
@@ -1560,3 +1559,113 @@ input, select, textarea { font-size: max(16px, 1em); }
 
 /* ── Section spacing ──────────────────────────────────────────────── */
 .daily-section-gap { height: 8px; }
+
+/* ── Compact Daily hero ───────────────────────────────────────────── */
+/* Ring beside the four headline macros (as lines), carbs/fat footer under.
+   Short on purpose: meals and Log stay on the first screen. */
+
+.date-nav__left { gap: 0; }
+.date-nav__arrow {
+  width: 40px; height: 44px; flex: none;
+  background: none; border: 0; color: var(--ink-3);
+  font-size: 26px; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.date-nav__arrow:disabled { opacity: 0.25; cursor: default; }
+.date-nav__arrow.hidden { display: none; }
+#btn-prev { margin-left: -12px; }
+
+.daily-summary--compact { padding: 16px 16px 4px; margin-bottom: 12px; }
+.daily-summary__top { display: flex; align-items: center; gap: 16px; }
+.daily-summary--compact .rings-container { flex: none; }
+.daily-summary--compact .ring-calorie .ring-current { font-size: 26px; letter-spacing: -1px; }
+.daily-summary--compact .ring-calorie .ring-goal { font-size: 10px; margin-top: 2px; }
+.daily-summary--compact .ring-calorie .ring-name { display: none; }
+.daily-summary--compact .macro-footer { margin-top: 6px; }
+
+.macro-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.macro-lines .macro-group-caption { margin-top: 0; opacity: 0.8; }
+.macro-lines .macro-group-caption:not(:first-child) { margin-top: 5px; }
+
+.macro-card--line {
+  padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none;
+  display: grid; grid-template-columns: 1fr auto; align-items: baseline; column-gap: 8px;
+}
+.macro-card--line .macro-card__label {
+  margin: 0; font-family: var(--font); font-size: 13px; letter-spacing: 0;
+  color: var(--ink-2); text-transform: lowercase;
+}
+.macro-card--line .macro-card__label::first-letter { text-transform: uppercase; }
+.macro-card--line .macro-card__value b { font-size: 15px; }
+.macro-card--line .macro-card__value span { font-size: 10px; }
+.macro-card--line .macro-card__bar { grid-column: 1 / -1; margin-top: 4px; }
+.macro-card--line .macro-card__hint { grid-column: 1 / -1; }
+/* Bloom-at-goal on a line: the bar and number turn green (no card to glow). */
+.macro-card--line.macro-card--bloom { box-shadow: none; }
+.macro-card--line.macro-card--bloom .macro-card__value b { color: var(--good); }
+.macro-card--line.macro-card--bloom .macro-card__bar > div {
+  background: var(--good); box-shadow: 0 0 8px rgba(var(--good-rgb), 0.5);
+}
+
+/* Water + scan: a quiet row under the meals. */
+.action-row { grid-template-columns: 1.4fr 1fr; }
+
+/* ── Persistent Log button (beside the nav) ───────────────────────── */
+
+.bottom-nav { right: 122px; }
+.nav-btn { flex: 1 1 auto; padding: 10px 8px; gap: 5px; }
+.log-fab {
+  position: fixed;
+  right: 16px; bottom: calc(20px + env(safe-area-inset-bottom));
+  width: 98px; height: 52px;
+  border: 0; border-radius: 999px;
+  background: var(--accent); color: var(--accent-ink);
+  font-family: var(--font); font-weight: 700; font-size: 14px; letter-spacing: 0.3px;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  box-shadow: 0 0 20px var(--accent-glow), var(--glass-shadow);
+  cursor: pointer;
+  z-index: 20;
+}
+.log-fab:active { transform: scale(0.97); }
+
+/* ── Trends ───────────────────────────────────────────────────────── */
+
+#view-content[data-usage-surface="trends"] > .weight-view,
+#view-content[data-usage-surface="trends"] > .weight-log { margin: 14px 14px 0; }
+
+.week-bars {
+  margin: 14px 14px 0; padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-lg);
+}
+.week-bars__head {
+  display: flex; justify-content: space-between;
+  font-family: var(--font-mono); font-size: 10px; letter-spacing: 1px;
+  color: var(--ink-3);
+}
+.week-bars__head:not(:first-child) { margin-top: 16px; }
+.week-bars__head .is-warn { color: var(--warn); }
+.week-bars__chart {
+  position: relative; height: 48px; margin-top: 8px;
+  display: flex; align-items: flex-end; gap: 6px;
+}
+.week-bars__goal {
+  position: absolute; left: 0; right: 0; height: 0;
+  border-top: 1px dashed var(--ink-3); opacity: 0.45;
+}
+.week-bars__bar { flex: 1; border-radius: 3px; background: var(--hair); }
+.week-bars__bar--hit { background: var(--accent); }
+.week-bars__bar--miss { background: var(--ink-3); opacity: 0.45; }
+.week-bars__bar--over { background: var(--warn); }
+.week-bars__bar--under { background: var(--good); }
+/* sodium under goal but some foods had no sodium value: not provably a good day */
+.week-bars__bar--unknown { background: none; border: 1px dashed var(--ink-3); }
+.week-bars__days {
+  display: flex; gap: 6px; margin-top: 6px;
+  font-family: var(--font-mono); font-size: 10px; color: var(--ink-3);
+}
+.week-bars__days span { flex: 1; text-align: center; }
+
+/* Profile button: centre the icon / initial (the old side padding clipped the icon). */
+.btn-profile { display: inline-flex; align-items: center; justify-content: center; padding: 0; flex: none; }

@@ -17,6 +17,7 @@ const KEYS = {
   weight: 'mt_weight',
   profile: 'mt_profile',
   hiddenRecents: 'mt_hidden_recents',
+  dirty: 'mt_dirty',
 };
 
 export const DEFAULT_GOALS = {
@@ -41,16 +42,60 @@ function read(key) {
   }
 }
 
-function write(key, data) {
+// A failed write means the change the user just made was NOT saved. app.js
+// registers a handler so that's surfaced (toast + error log), never silent.
+let storageErrorHandler = null;
+export function setStorageErrorHandler(fn) {
+  storageErrorHandler = fn;
+}
+
+function writeRaw(key, raw) {
   try {
-    localStorage.setItem(key, JSON.stringify(data));
+    localStorage.setItem(key, raw);
+    return true;
   } catch (e) {
-    if (e.name === 'QuotaExceededError') {
-      console.warn('localStorage quota exceeded — consider pruning old data');
-    } else {
-      console.warn('localStorage write failed:', e);
-    }
+    console.warn(e.name === 'QuotaExceededError' ? 'localStorage quota exceeded' : 'localStorage write failed:', e);
+    try { storageErrorHandler?.(e); } catch { /* never let reporting break a write path */ }
+    return false;
   }
+}
+
+function write(key, data) {
+  return writeRaw(key, JSON.stringify(data));
+}
+
+// ── Unsynced-change tracking ──
+// A key ('day:2026-11-11', 'weight', 'goals', …) is marked dirty when a local
+// change is handed to the cloud push, and cleared only when the server confirms
+// that exact push. If the app is closed first (offline, iOS suspending the PWA),
+// the mark survives: the next pull keeps the local copy and re-pushes it instead
+// of overwriting it with the older cloud one.
+
+export function getDirty() {
+  return read(KEYS.dirty) || {};
+}
+
+export function isDirty(key) {
+  return Object.prototype.hasOwnProperty.call(getDirty(), key);
+}
+
+// Returns a token; pass it to clearDirty so an older push finishing late can't
+// clear the mark of a newer, still-unconfirmed change.
+export function markDirty(key) {
+  const dirty = getDirty();
+  const token = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  dirty[key] = token;
+  write(KEYS.dirty, dirty);
+  return token;
+}
+
+// With a token: clears only if it still matches. Without: clears unconditionally.
+export function clearDirty(key, token) {
+  const dirty = getDirty();
+  if (!Object.prototype.hasOwnProperty.call(dirty, key)) return;
+  if (token !== undefined && dirty[key] !== token) return;
+  delete dirty[key];
+  write(KEYS.dirty, dirty);
 }
 
 // ── Profile ──
@@ -176,25 +221,76 @@ export function saveGoals(goals) {
 
 // ── Days / Meals ──
 
+// All days live in one localStorage value. Parsing it is the expensive part, so
+// the parsed object is cached and reused for as long as the stored string is
+// unchanged (comparing strings is far cheaper than re-parsing; it also keeps the
+// cache honest if another tab or a test writes the key directly).
+// The cached object is internal: read-only for callers in this file, and
+// getDay() hands out a copy so outside code can't mutate it without saving.
+let daysCache = { raw: null, obj: null };
+
 function getAllDays() {
-  return read(KEYS.days) || {};
+  let raw = null;
+  try { raw = localStorage.getItem(KEYS.days); } catch { return {}; }
+  if (!raw) return {};
+  if (raw !== daysCache.raw) {
+    try {
+      daysCache = { raw, obj: JSON.parse(raw) || {} };
+    } catch {
+      return {};
+    }
+  }
+  return daysCache.obj;
 }
 
 function saveAllDays(days) {
-  write(KEYS.days, days);
+  const raw = JSON.stringify(days);
+  daysCache = writeRaw(KEYS.days, raw) ? { raw, obj: days } : { raw: null, obj: null };
 }
 
 export function getDay(dateStr) {
-  const days = getAllDays();
-  return days[dateStr] || {
+  const day = getAllDays()[dateStr];
+  return day ? structuredClone(day) : {
     meals: { breakfast: [], lunch: [], dinner: [], snacks: [] },
   };
 }
 
+// Every LOCAL change to a day goes through here and is stamped, so sync can
+// tell which copy of a day is newer. Cloud copies come in via mergeCloudDays.
 export function saveDay(dateStr, dayData) {
   const days = getAllDays();
-  days[dateStr] = dayData;
+  days[dateStr] = { ...dayData, updatedAt: Date.now() };
   saveAllDays(days);
+}
+
+// Merge days pulled from the cloud in ONE write. The cloud copy wins unless the
+// local day has an unconfirmed change (dirty) that is at least as new — then the
+// local copy is kept. Returns the dates whose local copy should be pushed.
+export function mergeCloudDays(cloudDays = {}) {
+  const days = getAllDays();
+  const dirty = getDirty();
+  const toPush = [];
+  for (const [date, cloud] of Object.entries(cloudDays)) {
+    const local = days[date];
+    const key = `day:${date}`;
+    if (local && Object.prototype.hasOwnProperty.call(dirty, key)) {
+      if ((local.updatedAt || 0) >= ((cloud && cloud.updatedAt) || 0)) {
+        toPush.push(date);
+        continue;
+      }
+      clearDirty(key); // another device changed this day more recently
+    }
+    days[date] = cloud;
+  }
+  // Unconfirmed local days the cloud has never seen.
+  for (const key of Object.keys(dirty)) {
+    if (!key.startsWith('day:')) continue;
+    const date = key.slice(4);
+    if (Object.prototype.hasOwnProperty.call(cloudDays, date)) continue;
+    if (days[date]) toPush.push(date); else clearDirty(key);
+  }
+  saveAllDays(days);
+  return toPush;
 }
 
 export function getWater(dateStr) {
@@ -558,9 +654,8 @@ export function getWeightProjection() {
   const remaining = target - current;
   const daysToGoal = Math.ceil(Math.abs(remaining / dailyChange));
 
-  const estDate = new Date();
-  estDate.setDate(estDate.getDate() + daysToGoal);
-  const estDateStr = estDate.toISOString().split('T')[0];
+  // Local calendar date (toISOString is UTC — a day ahead in the US evening).
+  const estDateStr = shiftDate(todayStr(), daysToGoal);
 
   return {
     current,
@@ -794,13 +889,13 @@ export function getFoodsForRange(startDate, endDate) {
 
 export function getStreak() {
   let streak = 0;
-  const today = new Date();
+  const days = getAllDays();
+  // Local calendar dates (toISOString is UTC — in the US evening it's already
+  // "tomorrow", which put the today-may-be-empty grace on the wrong day).
+  const today = todayStr();
   for (let i = 0; i < 365; i++) {
-    const d = new Date(today);
-    d.setDate(today.getDate() - i);
-    const dateStr = d.toISOString().split('T')[0];
-    const day = getDay(dateStr);
-    const total = Object.values(day.meals || {}).reduce((sum, arr) => sum + (arr?.length || 0), 0);
+    const day = days[shiftDate(today, -i)];
+    const total = Object.values((day && day.meals) || {}).reduce((sum, arr) => sum + (arr?.length || 0), 0);
     if (total === 0) {
       // Allow today to be empty without breaking streak
       if (i === 0) continue;
