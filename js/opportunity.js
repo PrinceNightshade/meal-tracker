@@ -36,7 +36,7 @@ export function buildContext(today = store.todayStr ? store.todayStr() : ymd(new
   const dayAt = (dateStr) => {
     const totals = store.getDayTotals(dateStr);
     const wellness = store.getWellness(dateStr);
-    return { date: dateStr, totals, hasFood: (totals.calories || 0) > 0, wellness };
+    return { date: dateStr, totals, hasFood: (totals.calories || 0) > 0, wellness, water: store.getWater(dateStr) };
   };
 
   const days = [];
@@ -198,7 +198,9 @@ function detectProteinShort(ctx) {
     tone: 'warn',
     eyebrow: `OPPORTUNITY · LAST ${ctx.windowDays} DAYS`,
     headline: `Protein fell short ${under} of ${logged.length} days`,
-    sub: `Adding a protein source to each meal keeps you fuller and protects muscle while losing.`,
+    sub: ctx.goals.nursing
+      ? 'Adding a protein source to each meal is the simplest lift.'
+      : `Adding a protein source to each meal keeps you fuller and protects muscle while losing.`,
     series: seriesFrom(ctx.days, d => d.totals.protein, d => d.hasFood && (d.totals.protein || 0) >= goal, 'g'),
   };
 }
@@ -320,6 +322,103 @@ function detectPositive(ctx) {
   };
 }
 
+// ── Nursing mode ──
+// Calories are a FLOOR: the thing worth naming is running short, never running
+// over. Plain wellness framing, no medical claims — targets are the user's own
+// (the Goals page points her to her provider's numbers).
+const FLOOR_SHORT = 0.85; // a day under 85% of the floor counts as short
+
+function detectUnderFloor(ctx) {
+  const logged = ctx.days.filter(d => d.hasFood);
+  if (logged.length < 3) return null;
+  const floor = ctx.goals.calories || 0;
+  if (!floor) return null;
+  const short = logged.filter(d => d.totals.calories < floor * FLOOR_SHORT);
+  if (short.length < 3) return null;
+  const gap = Math.round(avg(short.map(d => floor - d.totals.calories)) / 10) * 10;
+  return {
+    id: 'under-floor',
+    domain: 'food',
+    severity: Math.min(0.95, 0.5 + (short.length / logged.length) * 0.45),
+    tone: 'warn',
+    eyebrow: `OPPORTUNITY \u00B7 LAST ${ctx.windowDays} DAYS`,
+    headline: `Under your calorie floor ${short.length} of ${logged.length} logged days`,
+    sub: `About ${gap} short on those days. A regular extra snack is the easiest way to close it \u2014 or check nothing went unlogged.`,
+    series: seriesFrom(ctx.days, d => d.totals.calories, d => d.hasFood && d.totals.calories < floor * FLOOR_SHORT, 'cal'),
+  };
+}
+
+function detectLowWaterWeek(ctx) {
+  const logged = ctx.days.filter(d => d.hasFood);
+  if (logged.length < 3) return null;
+  // Only for someone who actually tracks water — never nag about an unused feature.
+  if (!logged.some(d => d.water > 0)) return null;
+  const goal = ctx.goals.waterGoal > 0 ? ctx.goals.waterGoal : 12;
+  const low = logged.filter(d => d.water < goal * 0.75).length;
+  if (low < 4) return null;
+  return {
+    id: 'water-low-week',
+    domain: 'food',
+    severity: Math.min(0.7, 0.25 + (low / logged.length) * 0.4),
+    tone: 'warn',
+    eyebrow: `OPPORTUNITY \u00B7 LAST ${ctx.windowDays} DAYS`,
+    headline: `Water came in low ${low} of ${logged.length} days`,
+    sub: 'Keeping a glass wherever you usually nurse makes it automatic.',
+    series: seriesFrom(ctx.days, d => d.water, d => d.hasFood && d.water < goal * 0.75, 'cups'),
+  };
+}
+
+function detectCaffeineOver(ctx) {
+  const logged = ctx.days.filter(d => d.hasFood);
+  if (logged.length < 3) return null;
+  const goal = ctx.goals.caffeineGoal > 0 ? ctx.goals.caffeineGoal : 300;
+  // Known caffeine is a lower bound, so an overage on known data is genuine.
+  const over = logged.filter(d => (d.totals.caffeine || 0) > goal).length;
+  if (over < 3) return null;
+  return {
+    id: 'caffeine-over',
+    domain: 'food',
+    severity: Math.min(0.8, 0.3 + (over / logged.length) * 0.45),
+    tone: 'warn',
+    eyebrow: `OPPORTUNITY \u00B7 LAST ${ctx.windowDays} DAYS`,
+    headline: `Caffeine went over ${goal} mg on ${over} of ${logged.length} days`,
+    sub: 'Swapping the last cup of the day for decaf or half-caf is usually the smallest change.',
+    series: seriesFrom(ctx.days, d => d.totals.caffeine, d => d.hasFood && (d.totals.caffeine || 0) > goal, 'mg'),
+  };
+}
+
+function detectNursingPositive(ctx) {
+  const logged = ctx.days.filter(d => d.hasFood);
+  const floor = ctx.goals.calories || 0;
+  const hits = logged.filter(d => floor && d.totals.calories >= floor * FLOOR_SHORT).length;
+  if (hits >= 5) {
+    return {
+      id: 'good-floor', domain: 'food', severity: 0.1, tone: 'good',
+      eyebrow: `NICE WORK \u00B7 LAST ${ctx.windowDays} DAYS`,
+      headline: `Ate enough ${hits} of ${logged.length} days`,
+      sub: 'A steady week of meeting your floor.',
+      series: seriesFrom(ctx.days, d => d.totals.calories, d => d.hasFood && d.totals.calories >= floor * FLOOR_SHORT, 'cal'),
+    };
+  }
+  return {
+    id: 'keep-going', domain: 'food', severity: 0.05, tone: 'neutral',
+    eyebrow: `THIS WEEK \u00B7 LAST ${ctx.windowDays} DAYS`,
+    headline: 'Keep logging to unlock insights',
+    sub: 'A few more logged days sharpens your weekly opportunity.',
+    series: null,
+  };
+}
+
+// No calories-over and no weight-loss framing in nursing mode.
+const NURSING_DETECTORS = [
+  detectUnderFloor,
+  detectProteinShort,
+  detectLowWaterWeek,
+  detectCaffeineOver,
+  detectLowFiberWeek,
+  detectHighSodiumWeek,
+];
+
 const DETECTORS = [
   detectSleepCalories,
   detectSodiumProteinCross,
@@ -338,7 +437,8 @@ const DOMAIN_RANK = { cross: 4, sleep: 3, movement: 2, food: 1 };
 // Pure ranking: returns all firing insights (highest severity first) plus a
 // guaranteed positive fallback at the tail.
 export function rankOpportunities(ctx) {
-  const fired = DETECTORS.map(fn => {
+  const nursing = !!(ctx.goals && ctx.goals.nursing);
+  const fired = (nursing ? NURSING_DETECTORS : DETECTORS).map(fn => {
     try { return fn(ctx); } catch { return null; }
   }).filter(Boolean);
 
@@ -347,7 +447,7 @@ export function rankOpportunities(ctx) {
     return (DOMAIN_RANK[b.domain] || 0) - (DOMAIN_RANK[a.domain] || 0);
   });
 
-  return [...fired, detectPositive(ctx)];
+  return [...fired, nursing ? detectNursingPositive(ctx) : detectPositive(ctx)];
 }
 
 // Convenience: the single top opportunity for a window ending today.

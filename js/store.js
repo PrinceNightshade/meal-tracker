@@ -30,8 +30,29 @@ export const DEFAULT_GOALS = {
   fiberGoal: 30,
   satFatGoal: 20, // grams — a "keep under" limit (~<10% of 2000 kcal); context, not a budget
   weightGoal: null,
+  // Nursing mode (account-level, syncs with goals). `calories` is then read as a
+  // FLOOR to reach, not a ceiling. waterGoal (cups) / caffeineGoal (mg) are only
+  // surfaced in nursing mode.
+  nursing: false,
+  waterGoal: 12,
+  caffeineGoal: 300,
   usageEnabled: false, // opt-in "Record how I use the app" (see usage.js) — account-level, syncs with goals
 };
+
+// Nursing-mode starting points. General guidance figures, all editable — the
+// calorie field tells the user to overwrite it with their provider's number.
+export const NURSING_EXTRA_KCAL = 400;   // added to maintenance (TDEE)
+export const NURSING_DEFAULT_PROTEIN = 90;
+
+// Foods that very likely contain caffeine. Used ONLY to mark a caffeine total as
+// incomplete when one of these is logged without a known value (never to guess
+// an amount). Everything else with no caffeine value is treated as having none.
+const LIKELY_CAFFEINE = /coffee|espresso|latte|cappuccino|americano|macchiato|mocha|cold brew|frappuccino|\btea\b|matcha|chai|\bcola\b|\bcoke\b|pepsi|mountain dew|dr\.? ?pepper|energy drink|red bull|monster energy|celsius|yerba|pre-?workout/i;
+const NOT_CAFFEINE = /decaf|herbal|caffeine[- ]free|rooibos|chamomile|peppermint|sprite|golden milk/i;
+export function likelyHasCaffeine(name) {
+  const n = String(name || '');
+  return LIKELY_CAFFEINE.test(n) && !NOT_CAFFEINE.test(n);
+}
 
 function read(key) {
   try {
@@ -162,6 +183,24 @@ export function getSuggestedGoals() {
 
   let targetCals = tdee;
   let description = 'maintenance';
+
+  if (goals.nursing) {
+    // Nursing: never a deficit, whatever weight goal is stored. Protein stays
+    // whatever the user has set; fat ~30%; carbs take the remainder.
+    targetCals = tdee + NURSING_EXTRA_KCAL;
+    const protein = goals.protein > 0 ? goals.protein : NURSING_DEFAULT_PROTEIN;
+    const fat = Math.round((targetCals * 0.3) / 9);
+    return {
+      calories: targetCals,
+      protein,
+      carbs: Math.max(0, Math.round((targetCals - protein * 4 - fat * 9) / 4)),
+      fat,
+      tdee,
+      bmr,
+      targetCals,
+      description: `maintenance + ${NURSING_EXTRA_KCAL} for nursing`,
+    };
+  }
 
   if (goals.weightGoal && history.length > 0) {
     const currentWeight = history[history.length - 1].weight;
@@ -419,7 +458,7 @@ export function findMyFoodByName(name) {
 
 // ── Saved meals (named combos stored inside My Foods) ──
 
-const OPTIONAL_NUTRIENTS = ['sodium', 'fiber', 'saturatedFat', 'addedSugars'];
+const OPTIONAL_NUTRIENTS = ['sodium', 'fiber', 'saturatedFat', 'addedSugars', 'caffeine'];
 
 // Snapshot a logged food for a saved meal. Optional nutrients are copied only
 // when present — a missing value stays missing (never coerced to 0).
@@ -771,7 +810,7 @@ export function getDayTotals(dateStr) {
   // safe number when part of the day is actually unknown. See CLAUDE.md
   // "never fake a zero" guardrail.
   // fiberIncomplete / satFatIncomplete follow the same rule (an unknown is not a zero).
-  const totals = { calories: 0, protein: 0, carbs: 0, fat: 0, addedSugars: 0, sodium: 0, sodiumIncomplete: false, fiber: 0, fiberIncomplete: false, saturatedFat: 0, satFatIncomplete: false };
+  const totals = { calories: 0, protein: 0, carbs: 0, fat: 0, addedSugars: 0, sodium: 0, sodiumIncomplete: false, fiber: 0, fiberIncomplete: false, saturatedFat: 0, satFatIncomplete: false, caffeine: 0, caffeineIncomplete: false };
   for (const mealType of Object.keys(day.meals)) {
     for (const food of day.meals[mealType]) {
       // Enrich food with latest COMMON_FOODS data (fills in missing fields like addedSugars)
@@ -799,6 +838,13 @@ export function getDayTotals(dateStr) {
       } else {
         totals.saturatedFat += enriched.saturatedFat * mult;
       }
+      // Caffeine: most foods have none, so a missing value only makes the total
+      // incomplete when the food is one that very likely contains it.
+      if (enriched.caffeine === undefined || enriched.caffeine === null) {
+        if (likelyHasCaffeine(enriched.name)) totals.caffeineIncomplete = true;
+      } else {
+        totals.caffeine += enriched.caffeine * mult;
+      }
     }
   }
   totals.calories = Math.round(totals.calories);
@@ -809,6 +855,7 @@ export function getDayTotals(dateStr) {
   totals.sodium = Math.round(totals.sodium);
   totals.fiber = Math.round(totals.fiber * 10) / 10;
   totals.saturatedFat = Math.round(totals.saturatedFat * 10) / 10;
+  totals.caffeine = Math.round(totals.caffeine);
   return totals;
 }
 
@@ -826,7 +873,7 @@ export function getLast7Days(fromDate = null) {
 }
 
 export function getTotalsForRange(startDate, endDate) {
-  const totals = { calories: 0, protein: 0, carbs: 0, fat: 0, addedSugars: 0, sodium: 0, sodiumIncomplete: false, fiber: 0, fiberIncomplete: false, saturatedFat: 0, satFatIncomplete: false };
+  const totals = { calories: 0, protein: 0, carbs: 0, fat: 0, addedSugars: 0, sodium: 0, sodiumIncomplete: false, fiber: 0, fiberIncomplete: false, saturatedFat: 0, satFatIncomplete: false, caffeine: 0, caffeineIncomplete: false };
 
   // Iterate through all dates between startDate and endDate
   const current = new Date(startDate + 'T12:00:00');
@@ -850,6 +897,8 @@ export function getTotalsForRange(startDate, endDate) {
     if (dayTotals.fiberIncomplete) totals.fiberIncomplete = true;
     totals.saturatedFat += dayTotals.saturatedFat;
     if (dayTotals.satFatIncomplete) totals.satFatIncomplete = true;
+    totals.caffeine += dayTotals.caffeine;
+    if (dayTotals.caffeineIncomplete) totals.caffeineIncomplete = true;
 
     current.setDate(current.getDate() + 1);
   }

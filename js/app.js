@@ -328,7 +328,19 @@ function renderDaily() {
 
   // Compact hero: ring + headline macros + carbs/fat footer. (The weekly
   // opportunity statement lives on Trends.)
-  container.appendChild(ui.renderDailySummary(totals, goals));
+  const nursing = !!goals.nursing;
+  const addWater = () => {
+    store.addGlass(currentDate);
+    fb.pushDay(currentDate, store.getDay(currentDate));
+    render();
+  };
+  container.appendChild(ui.renderDailySummary(totals, goals, { water: day.water || 0, onAddWater: addWater }));
+
+  if (nursing) {
+    const logged = Object.values(day.meals || {}).some(arr => arr && arr.length > 0);
+    const note = ui.getFloorNote(totals, goals, { isToday: currentDate === ui.todayStr(), hour: new Date().getHours(), logged });
+    if (note) container.appendChild(ui.renderFloorNote(note));
+  }
 
   if (WELLNESS_UI) {
     // Movement + sleep strip (surfaces the new data streams; taps through to import)
@@ -369,16 +381,13 @@ function renderDaily() {
       const commonFood = getCommonFood(food.name);
       return commonFood ? { ...commonFood, ...food } : food;
     });
-    container.appendChild(ui.renderMealSection(mealType, enrichedFoods, mealCallbacks, favorites));
+    container.appendChild(ui.renderMealSection(mealType, enrichedFoods, mealCallbacks, favorites, { showCaffeine: nursing }));
   }
 
   // Quiet row under the meals: water chip | scan. (Log is the persistent button by the nav.)
   const waterChip = ui.renderWaterChip(store.getWater(currentDate), {
-    onAdd: () => {
-      store.addGlass(currentDate);
-      fb.pushDay(currentDate, store.getDay(currentDate));
-      render();
-    },
+    goalText: nursing ? `/${goals.waterGoal > 0 ? goals.waterGoal : 12} cups` : undefined,
+    onAdd: addWater,
     onSet: (count) => {
       store.setWater(currentDate, count);
       fb.pushDay(currentDate, store.getDay(currentDate));
@@ -485,6 +494,51 @@ function renderGoals() {
       return opt;
     })
   );
+
+  // ── Nursing mode (account-level, syncs with goals) ──
+  // Turning it on re-reads `calories` as a floor and sets starting targets;
+  // the numbers it replaced are kept so turning it off puts them back.
+  const nursingOn = !!goals.nursing;
+  const setNursing = (on) => {
+    const current = store.getGoals();
+    if (!!current.nursing === on) return;
+    let updated;
+    if (on) {
+      const est = store.estimateTDEE();
+      updated = {
+        ...current,
+        nursing: true,
+        preNursing: { calories: current.calories, protein: current.protein },
+        waterGoal: current.waterGoal > 0 ? current.waterGoal : store.DEFAULT_GOALS.waterGoal,
+        caffeineGoal: current.caffeineGoal > 0 ? current.caffeineGoal : store.DEFAULT_GOALS.caffeineGoal,
+        calories: est ? est.tdee + store.NURSING_EXTRA_KCAL : (current.calories || 2000) + store.NURSING_EXTRA_KCAL,
+        protein: current.protein === store.DEFAULT_GOALS.protein ? store.NURSING_DEFAULT_PROTEIN : current.protein,
+      };
+    } else {
+      const { preNursing, ...rest } = current;
+      updated = { ...rest, nursing: false, ...(preNursing || {}) };
+    }
+    store.saveGoals(updated);
+    fb.pushGoals(updated);
+    usage.track('goals_change', { field: 'nursing' });
+    renderGoals();
+    showToast(on ? `Nursing mode on \u2014 calorie floor ${updated.calories}` : 'Nursing mode off');
+  };
+  container.appendChild(ui.el('div', { className: 'usage-setting nursing-setting', 'data-usage-section': 'goals-nursing' }, [
+    ui.el('div', { className: 'goal-row' }, [
+      ui.el('label', { textContent: 'Nursing' }),
+      ui.el('div', { className: 'toggle-group usage-toggle' }, [
+        ui.el('button', { className: `toggle-btn ${nursingOn ? '' : 'active'}`, type: 'button', textContent: 'Off', onClick: () => setNursing(false) }),
+        ui.el('button', { className: `toggle-btn ${nursingOn ? 'active' : ''}`, type: 'button', textContent: 'On', onClick: () => setNursing(true) }),
+      ]),
+    ]),
+    ui.el('p', {
+      className: 'usage-setting__hint',
+      textContent: nursingOn
+        ? 'Calories are a floor to reach, not a limit. Water and caffeine are tracked; weight-loss goals are hidden.'
+        : 'For breastfeeding: calories become a floor, not a limit, with water and caffeine tracked.',
+    }),
+  ]));
 
   const currentWeight = store.getWeight(ui.todayStr());
   const profileSummary = profileFilled
@@ -612,7 +666,9 @@ function renderGoals() {
 
   // ── Nutrition Goals ──
   const goalsCustomized = goals.calories !== 2000 || goals.protein !== 150 || goals.carbs !== 200 || goals.fat !== 65;
-  const goalsSummary = `${goals.calories} cal · ${goals.protein}p · ${goals.carbs}c · ${goals.fat}f`;
+  const goalsSummary = nursingOn
+    ? `${goals.calories} cal floor · ${goals.protein}p · ${goals.waterGoal || 12} cups`
+    : `${goals.calories} cal · ${goals.protein}p · ${goals.carbs}c · ${goals.fat}f`;
 
   const saveNutritionGoals = (input) => {
     const before = store.getGoals();
@@ -648,8 +704,9 @@ function renderGoals() {
   const nutritionContent = ui.el('div', { className: 'collapsible-content' }, [
     ...['calories', 'protein', 'carbs', 'fat'].map(key => {
       const unitLabel = key === 'calories' ? 'cal' : 'g';
+      const label = nursingOn && key === 'calories' ? 'Calorie floor (cal)' : `${ui.capitalize(key)} (${unitLabel})`;
       return ui.el('div', { className: 'goal-row' }, [
-        ui.el('label', { textContent: `${ui.capitalize(key)} (${unitLabel})` }),
+        ui.el('label', { textContent: label }),
         ui.el('input', {
           type: 'number',
           className: 'input-goal',
@@ -659,6 +716,18 @@ function renderGoals() {
         }),
       ]);
     }),
+    ...(nursingOn ? [
+      ui.el('p', { className: 'usage-setting__hint', textContent: `The floor starts at your estimated maintenance + ${store.NURSING_EXTRA_KCAL}. If your doctor or lactation consultant gave you a number, use theirs.` }),
+      ui.el('div', { className: 'goal-divider' }),
+      ui.el('div', { className: 'goal-row' }, [
+        ui.el('label', { textContent: 'Water (cups)' }),
+        ui.el('input', { type: 'number', className: 'input-goal', value: String(goals.waterGoal || 12), dataset: { key: 'waterGoal' }, onBlur: (e) => saveNutritionGoals(e.target) }),
+      ]),
+      ui.el('div', { className: 'goal-row' }, [
+        ui.el('label', { textContent: 'Caffeine limit (mg)' }),
+        ui.el('input', { type: 'number', className: 'input-goal', value: String(goals.caffeineGoal || 300), dataset: { key: 'caffeineGoal' }, onBlur: (e) => saveNutritionGoals(e.target) }),
+      ]),
+    ] : []),
     ui.el('div', { className: 'goal-divider' }),
     ui.el('div', { className: 'goal-row' }, [
       ui.el('label', { textContent: 'Sodium (mg)' }),
@@ -737,7 +806,8 @@ function renderGoals() {
     ]),
   ]);
 
-  container.appendChild(ui.collapsible('Weight Goal', weightSummary, weightContent, { startOpen: !goals.weightGoal, usageSection: 'goals-weight' }));
+  // Nursing mode hides the weight goal (and with it the projection on Trends).
+  if (!nursingOn) container.appendChild(ui.collapsible('Weight Goal', weightSummary, weightContent, { startOpen: !goals.weightGoal, usageSection: 'goals-weight' }));
 
   if (WELLNESS_UI) {
     // ── Wellness Data (movement + sleep import) ──
@@ -898,15 +968,24 @@ function renderTrends() {
   } catch (e) { logError('opportunity', e); }
   container.appendChild(ui.renderOpportunityCard(opportunity));
 
+  const goals = store.getGoals();
   const { section, log } = buildWeightSection();
-  container.appendChild(section);
-
   const days = store.getLast7Days(today).map(date => {
     const day = store.getDay(date);
     const logged = Object.values(day.meals || {}).some(arr => arr && arr.length > 0);
-    return { date, logged, totals: store.getDayTotals(date) };
+    return { date, logged, totals: { ...store.getDayTotals(date), water: day.water || 0 } };
   });
-  container.appendChild(ui.renderWeekBars(days, store.getGoals()));
+  const bars = ui.renderWeekBars(days, goals);
+
+  if (goals.nursing) {
+    // Eating and drinking enough first; weight is a plain log, lower down.
+    container.appendChild(bars);
+    container.appendChild(ui.renderNursingFoodsCard());
+    container.appendChild(section);
+  } else {
+    container.appendChild(section);
+    container.appendChild(bars);
+  }
 
   if (log) container.appendChild(log);
 }
@@ -917,6 +996,11 @@ function buildWeightSection() {
   const stats = store.getWeightStats();
   const series = store.getWeightSeries(0);
   const goals = store.getGoals();
+  const nursing = !!goals.nursing;
+  // Nursing mode: no goal, no projection, and a change is not coloured as
+  // good or bad — weigh-ins are just a log.
+  const weightGoal = nursing ? null : (goals.weightGoal || null);
+  const dirClass = (n) => (nursing ? '' : n > 0 ? 'up' : n < 0 ? 'down' : '');
 
   const section = ui.el('div', { className: 'weight-view' });
 
@@ -945,8 +1029,10 @@ function buildWeightSection() {
   section.appendChild(weightInput);
 
   // Projection
-  const projection = store.getWeightProjection();
-  if (projection) {
+  const projection = nursing ? null : store.getWeightProjection();
+  if (nursing) {
+    // no projection block at all
+  } else if (projection) {
     let projMsg;
     if (projection.reached) {
       projMsg = `You've reached your goal of ${projection.target} lbs!`;
@@ -981,7 +1067,7 @@ function buildWeightSection() {
       stats.weekChange !== null
         ? ui.el('div', { className: 'stat', 'data-usage-el': 'weight-stat' }, [
             ui.el('span', {
-              className: `stat-value ${stats.weekChange > 0 ? 'up' : stats.weekChange < 0 ? 'down' : ''}`,
+              className: `stat-value ${dirClass(stats.weekChange)}`,
               textContent: `${stats.weekChange > 0 ? '+' : ''}${stats.weekChange} lbs`,
             }),
             ui.el('span', { className: 'stat-label', textContent: '7-day change' }),
@@ -989,7 +1075,7 @@ function buildWeightSection() {
         : null,
       ui.el('div', { className: 'stat', 'data-usage-el': 'weight-stat' }, [
         ui.el('span', {
-          className: `stat-value ${stats.totalChange > 0 ? 'up' : stats.totalChange < 0 ? 'down' : ''}`,
+          className: `stat-value ${dirClass(stats.totalChange)}`,
           textContent: `${stats.totalChange > 0 ? '+' : ''}${stats.totalChange} lbs`,
         }),
         ui.el('span', { className: 'stat-label', textContent: `Since ${ui.formatDate(stats.startDate)}` }),
@@ -1006,9 +1092,9 @@ function buildWeightSection() {
   chartSection.appendChild(ui.el('div', { className: 'weight-legend' }, [
     ui.el('span', { className: 'legend-item legend-trend', textContent: 'Trend' }),
     ui.el('span', { className: 'legend-item legend-daily', textContent: 'Daily' }),
-    goals.weightGoal ? ui.el('span', { className: 'legend-item legend-goal', textContent: 'Goal' }) : null,
+    weightGoal ? ui.el('span', { className: 'legend-item legend-goal', textContent: 'Goal' }) : null,
   ]));
-  chartSection.appendChild(ui.renderWeightChart(series.slice(-90), goals.weightGoal || null));
+  chartSection.appendChild(ui.renderWeightChart(series.slice(-90), weightGoal));
   chartSection.appendChild(ui.el('p', { className: 'weight-hint', textContent: 'Daily weight bounces a few pounds on water and food — the line is the real signal.' }));
 
   // Weight log table (raw daily entries)
@@ -1022,7 +1108,7 @@ function buildWeightSection() {
           ui.el('span', { textContent: ui.formatDate(entry.date) }),
           ui.el('span', { textContent: `${entry.weight} lbs` }),
           ui.el('span', {
-            className: diff > 0 ? 'up' : diff < 0 ? 'down' : '',
+            className: dirClass(diff),
             textContent: diff !== null ? `${diff > 0 ? '+' : ''}${diff}` : '—',
           }),
         ]);
@@ -1419,6 +1505,9 @@ function openAddFoodModal(mealType, opts = {}) {
       ui.el('input', { type: 'number', className: 'input-manual', placeholder: 'Sugar (g)', dataset: { field: 'addedSugars' } }),
       ui.el('input', { type: 'number', className: 'input-manual', placeholder: 'Sodium (mg)', dataset: { field: 'sodium' } }),
     ]),
+    ...(store.getGoals().nursing ? [ui.el('div', { className: 'manual-row manual-row--pair' }, [
+      ui.el('input', { type: 'number', className: 'input-manual', placeholder: 'Caffeine (mg)', dataset: { field: 'caffeine' } }),
+    ])] : []),
     ui.el('label', { className: 'save-to-library-label' }, [
       saveToLibraryCheckbox,
       ui.el('span', { textContent: 'Save to My Foods library' }),
@@ -1433,7 +1522,7 @@ function openAddFoodModal(mealType, opts = {}) {
           const val = input.value.trim();
           if (input.type !== 'number') { fields[input.dataset.field] = val; return; }
           // Sodium/fiber/saturated fat left blank = unknown (never fake a zero); other numerics default to 0.
-          if ((input.dataset.field === 'sodium' || input.dataset.field === 'fiber' || input.dataset.field === 'saturatedFat') && val === '') return;
+          if (['sodium', 'fiber', 'saturatedFat', 'caffeine'].includes(input.dataset.field) && val === '') return;
           fields[input.dataset.field] = parseFloat(val) || 0;
         });
         if (!fields.name) {
@@ -1733,6 +1822,9 @@ function openFoodDetailsModal(mealType, food) {
         // Saturated fat: same rule — undefined = blank/unknown, stays unknown.
         if (nutritionEdits.saturatedFat !== undefined) {
           updates.saturatedFat = perServing(nutritionEdits.saturatedFat);
+        }
+        if (nutritionEdits.caffeine !== undefined) {
+          updates.caffeine = perServing(nutritionEdits.caffeine);
         }
         store.updateFoodInMeal(currentDate, mealType, food.id, updates);
         if (nutritionEdits.saveToMyFoods) {

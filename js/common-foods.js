@@ -3,6 +3,11 @@
 // Extracted from api.js to reduce file size. Each entry uses natural serving
 // units (1 cup, 1 slice, etc.) with source: 'common' and a tags string for search.
 //
+// `caffeine` (mg, per listed serving) is filled for coffee, tea, cola, energy
+// drinks and chocolate only (typical USDA / brand figures; brewed drinks vary a
+// lot cup to cup). Absent = none, except for caffeinated-sounding foods, which
+// store.js flags as unknown.
+//
 // `sodium` (mg), `fiber` (g) and `saturatedFat` (g) are per listed serving. Omit
 // when unknown — never fake a zero. Explicit 0 only where the food genuinely has
 // none (meat, fish, eggs, dairy, oils, soda, plain coffee/tea). `saturatedFat` is
@@ -12,19 +17,19 @@
 export const COMMON_FOODS = [
 
   // ── Coffee & Hot Drinks ──
-  { name: 'Black Coffee', servingSize: 8, servingUnit: 'fl oz', calories: 2, protein: 0, carbs: 0, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, source: 'common', tags: 'coffee black brewed drip filter' },
-  { name: 'Espresso (single shot)', servingSize: 1, servingUnit: 'fl oz', calories: 3, protein: 0, carbs: 0.5, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, source: 'common', tags: 'espresso coffee shot single' },
-  { name: 'Espresso (double shot)', servingSize: 2, servingUnit: 'fl oz', calories: 6, protein: 0, carbs: 1, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, source: 'common', tags: 'espresso coffee shot double' },
-  { name: 'Americano', servingSize: 12, servingUnit: 'fl oz', calories: 10, protein: 0, carbs: 1, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, source: 'common', tags: 'americano coffee espresso water' },
-  { name: 'Cappuccino', servingSize: 8, servingUnit: 'fl oz', calories: 80, protein: 4, carbs: 6, fat: 4, sodium: 100, addedSugars: 0, fiber: 0, saturatedFat: 2.5, source: 'common', tags: 'cappuccino coffee espresso latte milk' },
-  { name: 'Cappuccino (large, 16oz)', servingSize: 16, servingUnit: 'fl oz', calories: 160, protein: 8, carbs: 12, fat: 8, sodium: 200, addedSugars: 0, fiber: 0, saturatedFat: 5, source: 'common', tags: 'cappuccino coffee espresso latte milk large' },
-  { name: 'Latte', servingSize: 12, servingUnit: 'fl oz', calories: 150, protein: 8, carbs: 12, fat: 6, sodium: 150, addedSugars: 0, fiber: 0, saturatedFat: 3.5, source: 'common', tags: 'latte coffee espresso milk' },
-  { name: 'Latte (large, 16oz)', servingSize: 16, servingUnit: 'fl oz', calories: 200, protein: 10, carbs: 16, fat: 8, sodium: 200, addedSugars: 0, fiber: 0, saturatedFat: 5, source: 'common', tags: 'latte coffee espresso milk large' },
-  { name: 'Flat White', servingSize: 8, servingUnit: 'fl oz', calories: 120, protein: 6, carbs: 9, fat: 6, sodium: 120, addedSugars: 0, fiber: 0, saturatedFat: 3.7, source: 'common', tags: 'flat white coffee espresso milk' },
-  { name: 'Mocha', servingSize: 12, servingUnit: 'fl oz', calories: 290, protein: 8, carbs: 35, fat: 12, sodium: 150, addedSugars: 17, saturatedFat: 7, source: 'common', tags: 'mocha coffee espresso chocolate milk' },
-  { name: 'Cold Brew Coffee', servingSize: 12, servingUnit: 'fl oz', calories: 5, protein: 0, carbs: 1, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, source: 'common', tags: 'cold brew coffee black iced' },
-  { name: 'Green Tea', servingSize: 8, servingUnit: 'fl oz', calories: 2, protein: 0, carbs: 0, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, source: 'common', tags: 'green tea hot drink' },
-  { name: 'Black Tea', servingSize: 8, servingUnit: 'fl oz', calories: 2, protein: 0, carbs: 0, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, source: 'common', tags: 'black tea hot drink' },
+  { name: 'Black Coffee', servingSize: 8, servingUnit: 'fl oz', calories: 2, protein: 0, carbs: 0, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, caffeine: 95, source: 'common', tags: 'coffee black brewed drip filter' },
+  { name: 'Espresso (single shot)', servingSize: 1, servingUnit: 'fl oz', calories: 3, protein: 0, carbs: 0.5, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, caffeine: 63, source: 'common', tags: 'espresso coffee shot single' },
+  { name: 'Espresso (double shot)', servingSize: 2, servingUnit: 'fl oz', calories: 6, protein: 0, carbs: 1, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, caffeine: 126, source: 'common', tags: 'espresso coffee shot double' },
+  { name: 'Americano', servingSize: 12, servingUnit: 'fl oz', calories: 10, protein: 0, carbs: 1, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, caffeine: 126, source: 'common', tags: 'americano coffee espresso water' },
+  { name: 'Cappuccino', servingSize: 8, servingUnit: 'fl oz', calories: 80, protein: 4, carbs: 6, fat: 4, sodium: 100, addedSugars: 0, fiber: 0, saturatedFat: 2.5, caffeine: 63, source: 'common', tags: 'cappuccino coffee espresso latte milk' },
+  { name: 'Cappuccino (large, 16oz)', servingSize: 16, servingUnit: 'fl oz', calories: 160, protein: 8, carbs: 12, fat: 8, sodium: 200, addedSugars: 0, fiber: 0, saturatedFat: 5, caffeine: 126, source: 'common', tags: 'cappuccino coffee espresso latte milk large' },
+  { name: 'Latte', servingSize: 12, servingUnit: 'fl oz', calories: 150, protein: 8, carbs: 12, fat: 6, sodium: 150, addedSugars: 0, fiber: 0, saturatedFat: 3.5, caffeine: 63, source: 'common', tags: 'latte coffee espresso milk' },
+  { name: 'Latte (large, 16oz)', servingSize: 16, servingUnit: 'fl oz', calories: 200, protein: 10, carbs: 16, fat: 8, sodium: 200, addedSugars: 0, fiber: 0, saturatedFat: 5, caffeine: 126, source: 'common', tags: 'latte coffee espresso milk large' },
+  { name: 'Flat White', servingSize: 8, servingUnit: 'fl oz', calories: 120, protein: 6, carbs: 9, fat: 6, sodium: 120, addedSugars: 0, fiber: 0, saturatedFat: 3.7, caffeine: 126, source: 'common', tags: 'flat white coffee espresso milk' },
+  { name: 'Mocha', servingSize: 12, servingUnit: 'fl oz', calories: 290, protein: 8, carbs: 35, fat: 12, sodium: 150, addedSugars: 17, saturatedFat: 7, caffeine: 95, source: 'common', tags: 'mocha coffee espresso chocolate milk' },
+  { name: 'Cold Brew Coffee', servingSize: 12, servingUnit: 'fl oz', calories: 5, protein: 0, carbs: 1, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, caffeine: 150, source: 'common', tags: 'cold brew coffee black iced' },
+  { name: 'Green Tea', servingSize: 8, servingUnit: 'fl oz', calories: 2, protein: 0, carbs: 0, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, caffeine: 28, source: 'common', tags: 'green tea hot drink' },
+  { name: 'Black Tea', servingSize: 8, servingUnit: 'fl oz', calories: 2, protein: 0, carbs: 0, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, caffeine: 47, source: 'common', tags: 'black tea hot drink' },
 
   // ── Beverages ──
   { name: 'Whole Milk', servingSize: 1, servingUnit: 'cup (244ml)', calories: 149, protein: 8, carbs: 12, fat: 8, sodium: 105, addedSugars: 0, fiber: 0, saturatedFat: 4.6, source: 'common', tags: 'whole milk dairy drink' },
@@ -36,12 +41,12 @@ export const COMMON_FOODS = [
   { name: 'Apple Juice', servingSize: 8, servingUnit: 'fl oz', calories: 115, protein: 0, carbs: 28, fat: 0, sodium: 10, addedSugars: 0, saturatedFat: 0, source: 'common', tags: 'apple juice drink' },
   { name: 'Protein Shake (whey, water)', servingSize: 1, servingUnit: 'scoop (30g)', calories: 120, protein: 24, carbs: 3, fat: 2, sodium: 60, addedSugars: 1, fiber: 0, source: 'common', tags: 'protein shake whey powder supplement' },
   { name: 'Protein Shake (whey, milk)', servingSize: 1, servingUnit: 'serving', calories: 270, protein: 32, carbs: 15, fat: 7, sodium: 200, addedSugars: 2, fiber: 0, source: 'common', tags: 'protein shake whey milk supplement' },
-  { name: 'Coke (12 oz can)', servingSize: 1, servingUnit: 'can (355ml)', calories: 140, protein: 0, carbs: 39, fat: 0, addedSugars: 39, fiber: 0, saturatedFat: 0, source: 'common', tags: 'coke cola soda soft drink' },
-  { name: 'Sprite (12 oz can)', servingSize: 1, servingUnit: 'can (355ml)', calories: 140, protein: 0, carbs: 38, fat: 0, addedSugars: 38, fiber: 0, saturatedFat: 0, source: 'common', tags: 'sprite soda soft drink lemon lime' },
+  { name: 'Coke (12 oz can)', servingSize: 1, servingUnit: 'can (355ml)', calories: 140, protein: 0, carbs: 39, fat: 0, addedSugars: 39, fiber: 0, saturatedFat: 0, caffeine: 34, source: 'common', tags: 'coke cola soda soft drink' },
+  { name: 'Sprite (12 oz can)', servingSize: 1, servingUnit: 'can (355ml)', calories: 140, protein: 0, carbs: 38, fat: 0, addedSugars: 38, fiber: 0, saturatedFat: 0, caffeine: 0, source: 'common', tags: 'sprite soda soft drink lemon lime' },
   { name: 'Gatorade (20 oz bottle)', servingSize: 1, servingUnit: 'bottle (591ml)', calories: 130, protein: 0, carbs: 34, fat: 0, addedSugars: 34, fiber: 0, saturatedFat: 0, source: 'common', tags: 'gatorade sports drink electrolyte' },
   { name: 'Lemonade (homemade)', servingSize: 1, servingUnit: 'cup (240ml)', calories: 99, protein: 0, carbs: 26, fat: 0, addedSugars: 26, saturatedFat: 0, source: 'common', tags: 'lemonade drink' },
-  { name: 'Iced Coffee (Starbucks-style, unsweetened)', servingSize: 1, servingUnit: 'grande (16oz)', calories: 5, protein: 0, carbs: 1, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, source: 'common', tags: 'iced coffee cold brew coffee espresso' },
-  { name: 'Iced Caramel Latte (sweetened)', servingSize: 1, servingUnit: 'grande (16oz)', calories: 240, protein: 9, carbs: 33, fat: 10, addedSugars: 30, fiber: 0, source: 'common', tags: 'iced caramel latte coffee syrup sweetened' },
+  { name: 'Iced Coffee (Starbucks-style, unsweetened)', servingSize: 1, servingUnit: 'grande (16oz)', calories: 5, protein: 0, carbs: 1, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, caffeine: 165, source: 'common', tags: 'iced coffee cold brew coffee espresso' },
+  { name: 'Iced Caramel Latte (sweetened)', servingSize: 1, servingUnit: 'grande (16oz)', calories: 240, protein: 9, carbs: 33, fat: 10, addedSugars: 30, fiber: 0, caffeine: 150, source: 'common', tags: 'iced caramel latte coffee syrup sweetened' },
 
   // ── Eggs ──
   { name: 'Egg (whole, large)', servingSize: 1, servingUnit: 'large egg', calories: 72, protein: 6, carbs: 0, fat: 5, sodium: 70, fiber: 0, saturatedFat: 1.6, source: 'common', tags: 'egg whole large raw boiled' , addedSugars: 0 },
@@ -352,7 +357,7 @@ export const COMMON_FOODS = [
   { name: 'Trail Mix', servingSize: 0.25, servingUnit: 'cup (38g)', calories: 175, protein: 5, carbs: 17, fat: 11, source: 'common', tags: 'trail mix nuts dried fruit snack' , addedSugars: 12 },
   { name: 'Protein Bar (generic)', servingSize: 1, servingUnit: 'bar (60g)', calories: 210, protein: 20, carbs: 23, fat: 7, source: 'common', tags: 'protein bar snack supplement' },
   { name: 'Granola Bar', servingSize: 1, servingUnit: 'bar (47g)', calories: 190, protein: 4, carbs: 29, fat: 7, addedSugars: 10, source: 'common', tags: 'granola bar snack oats' },
-  { name: 'Dark Chocolate (70%+)', servingSize: 1, servingUnit: 'oz (28g)', calories: 170, protein: 2, carbs: 13, fat: 12, addedSugars: 5, fiber: 3.1, saturatedFat: 7, source: 'common', tags: 'dark chocolate 70 snack dessert' },
+  { name: 'Dark Chocolate (70%+)', servingSize: 1, servingUnit: 'oz (28g)', calories: 170, protein: 2, carbs: 13, fat: 12, addedSugars: 5, fiber: 3.1, saturatedFat: 7, caffeine: 23, source: 'common', tags: 'dark chocolate 70 snack dessert' },
 
   // ── Deli & Lunch Meats ──
   { name: 'Roast Beef (deli)', servingSize: 4, servingUnit: 'slices (57g)', calories: 80, protein: 13, carbs: 1, fat: 3, sodium: 450, fiber: 0, saturatedFat: 1.2, source: 'common', tags: 'roast beef deli sliced lunch meat' },
@@ -399,8 +404,8 @@ export const COMMON_FOODS = [
   { name: 'Hot Dog (with bun)', servingSize: 1, servingUnit: 'hot dog', calories: 310, protein: 11, carbs: 24, fat: 19, sodium: 620, source: 'common', tags: 'hot dog frankfurter bun' },
   { name: 'Nachos with Cheese', servingSize: 1, servingUnit: 'serving (113g)', calories: 345, protein: 9, carbs: 36, fat: 19, sodium: 700, source: 'common', tags: 'nachos cheese chips' },
   { name: 'Fish Tacos (2)', servingSize: 2, servingUnit: 'tacos', calories: 340, protein: 20, carbs: 36, fat: 12, sodium: 600, source: 'common', tags: 'fish tacos mexican' },
-  { name: 'Starbucks Latte (grande)', servingSize: 1, servingUnit: '16 fl oz', calories: 190, protein: 13, carbs: 19, fat: 7, fiber: 0, saturatedFat: 4.5, source: 'common', tags: 'starbucks latte grande 2% milk coffee' },
-  { name: 'Starbucks Frappuccino (grande)', servingSize: 1, servingUnit: '16 fl oz', calories: 420, protein: 5, carbs: 62, fat: 16, source: 'common', tags: 'starbucks frappuccino grande blended coffee' },
+  { name: 'Starbucks Latte (grande)', servingSize: 1, servingUnit: '16 fl oz', calories: 190, protein: 13, carbs: 19, fat: 7, fiber: 0, saturatedFat: 4.5, caffeine: 150, source: 'common', tags: 'starbucks latte grande 2% milk coffee' },
+  { name: 'Starbucks Frappuccino (grande)', servingSize: 1, servingUnit: '16 fl oz', calories: 420, protein: 5, carbs: 62, fat: 16, caffeine: 95, source: 'common', tags: 'starbucks frappuccino grande blended coffee' },
 
   // ── Breakfast Additions ──
   { name: 'Smoothie (fruit, no added sugar)', servingSize: 1, servingUnit: '12 fl oz', calories: 180, protein: 3, carbs: 42, fat: 1, source: 'common', tags: 'smoothie fruit blended breakfast drink' },
@@ -430,8 +435,8 @@ export const COMMON_FOODS = [
   { name: 'Brownie', servingSize: 1, servingUnit: 'square (56g)', calories: 243, protein: 3, carbs: 36, fat: 11, addedSugars: 20, source: 'common', tags: 'brownie chocolate dessert baked' },
   { name: 'Cheesecake (1 slice)', servingSize: 1, servingUnit: 'slice (125g)', calories: 400, protein: 6, carbs: 37, fat: 26, addedSugars: 27, source: 'common', tags: 'cheesecake dessert slice' },
   { name: 'Apple Pie (1 slice)', servingSize: 1, servingUnit: 'slice (125g)', calories: 296, protein: 2, carbs: 43, fat: 14, addedSugars: 25, source: 'common', tags: 'apple pie dessert slice' },
-  { name: 'Dark Chocolate Bar', servingSize: 1, servingUnit: 'oz (28g)', calories: 170, protein: 2, carbs: 13, fat: 12, addedSugars: 8, fiber: 3.1, saturatedFat: 7, source: 'common', tags: 'dark chocolate bar dessert snack 70' },
-  { name: 'Milk Chocolate', servingSize: 1, servingUnit: 'oz (28g)', calories: 153, protein: 2, carbs: 17, fat: 9, addedSugars: 16, saturatedFat: 5.1, source: 'common', tags: 'milk chocolate dessert snack' },
+  { name: 'Dark Chocolate Bar', servingSize: 1, servingUnit: 'oz (28g)', calories: 170, protein: 2, carbs: 13, fat: 12, addedSugars: 8, fiber: 3.1, saturatedFat: 7, caffeine: 12, source: 'common', tags: 'dark chocolate bar dessert snack 70' },
+  { name: 'Milk Chocolate', servingSize: 1, servingUnit: 'oz (28g)', calories: 153, protein: 2, carbs: 17, fat: 9, addedSugars: 16, saturatedFat: 5.1, caffeine: 6, source: 'common', tags: 'milk chocolate dessert snack' },
   { name: 'Donut (glazed)', servingSize: 1, servingUnit: 'donut (60g)', calories: 253, protein: 3, carbs: 30, fat: 14, addedSugars: 22, source: 'common', tags: 'donut glazed breakfast dessert' },
 
   // ── Protein & Health Foods ──
@@ -471,13 +476,13 @@ export const COMMON_FOODS = [
   { name: 'Coconut Water', servingSize: 1, servingUnit: 'cup (240ml)', calories: 46, protein: 2, carbs: 9, fat: 0, addedSugars: 0, saturatedFat: 0, source: 'common', tags: 'coconut water electrolytes drink' },
   { name: 'Kombucha', servingSize: 1, servingUnit: '16 fl oz bottle', calories: 60, protein: 0, carbs: 14, fat: 0, addedSugars: 6, fiber: 0, saturatedFat: 0, source: 'common', tags: 'kombucha fermented tea probiotic drink' },
   { name: 'Sports Drink (Gatorade)', servingSize: 1, servingUnit: '20 fl oz bottle', calories: 140, protein: 0, carbs: 36, fat: 0, addedSugars: 36, fiber: 0, saturatedFat: 0, source: 'common', tags: 'gatorade sports drink electrolytes' },
-  { name: 'Energy Drink (Red Bull)', servingSize: 1, servingUnit: '8.4 fl oz can', calories: 110, protein: 1, carbs: 27, fat: 0, addedSugars: 27, fiber: 0, saturatedFat: 0, source: 'common', tags: 'red bull energy drink caffeine' },
+  { name: 'Energy Drink (Red Bull)', servingSize: 1, servingUnit: '8.4 fl oz can', calories: 110, protein: 1, carbs: 27, fat: 0, addedSugars: 27, fiber: 0, saturatedFat: 0, caffeine: 80, source: 'common', tags: 'red bull energy drink caffeine' },
   { name: 'Sparkling Water', servingSize: 12, servingUnit: 'fl oz', calories: 0, protein: 0, carbs: 0, fat: 0, sodium: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, source: 'common', tags: 'sparkling water seltzer carbonated drink' },
-  { name: 'Soda (cola, 12 oz)', servingSize: 12, servingUnit: 'fl oz', calories: 150, protein: 0, carbs: 39, fat: 0, addedSugars: 39, fiber: 0, saturatedFat: 0, source: 'common', tags: 'soda cola coke pepsi carbonated drink' },
-  { name: 'Diet Soda', servingSize: 12, servingUnit: 'fl oz', calories: 0, protein: 0, carbs: 0, fat: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, source: 'common', tags: 'diet soda cola zero sugar drink' },
-  { name: 'Whole Milk Latte (homemade)', servingSize: 12, servingUnit: 'fl oz', calories: 200, protein: 10, carbs: 16, fat: 8, addedSugars: 0, fiber: 0, saturatedFat: 4.6, source: 'common', tags: 'latte whole milk homemade coffee' },
-  { name: 'Matcha Latte', servingSize: 12, servingUnit: 'fl oz', calories: 160, protein: 8, carbs: 16, fat: 7, addedSugars: 10, saturatedFat: 4.3, source: 'common', tags: 'matcha latte green tea milk drink' },
-  { name: 'Hot Chocolate', servingSize: 8, servingUnit: 'fl oz', calories: 195, protein: 8, carbs: 27, fat: 6, addedSugars: 20, saturatedFat: 3.5, source: 'common', tags: 'hot chocolate cocoa milk drink' },
+  { name: 'Soda (cola, 12 oz)', servingSize: 12, servingUnit: 'fl oz', calories: 150, protein: 0, carbs: 39, fat: 0, addedSugars: 39, fiber: 0, saturatedFat: 0, caffeine: 34, source: 'common', tags: 'soda cola coke pepsi carbonated drink' },
+  { name: 'Diet Soda', servingSize: 12, servingUnit: 'fl oz', calories: 0, protein: 0, carbs: 0, fat: 0, addedSugars: 0, fiber: 0, saturatedFat: 0, caffeine: 46, source: 'common', tags: 'diet soda cola zero sugar drink' },
+  { name: 'Whole Milk Latte (homemade)', servingSize: 12, servingUnit: 'fl oz', calories: 200, protein: 10, carbs: 16, fat: 8, addedSugars: 0, fiber: 0, saturatedFat: 4.6, caffeine: 63, source: 'common', tags: 'latte whole milk homemade coffee' },
+  { name: 'Matcha Latte', servingSize: 12, servingUnit: 'fl oz', calories: 160, protein: 8, carbs: 16, fat: 7, addedSugars: 10, saturatedFat: 4.3, caffeine: 60, source: 'common', tags: 'matcha latte green tea milk drink' },
+  { name: 'Hot Chocolate', servingSize: 8, servingUnit: 'fl oz', calories: 195, protein: 8, carbs: 27, fat: 6, addedSugars: 20, saturatedFat: 3.5, caffeine: 5, source: 'common', tags: 'hot chocolate cocoa milk drink' },
   { name: 'Protein Shake (ready to drink)', servingSize: 1, servingUnit: '11 fl oz bottle', calories: 160, protein: 30, carbs: 6, fat: 3, addedSugars: 1, source: 'common', tags: 'protein shake ready to drink fairlife premier' },
 
   // ── Cocktails & Spirits ──

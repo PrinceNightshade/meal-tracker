@@ -63,6 +63,7 @@ const NUTRIENT_MAP = {
   1004: 'fat',       // Total fat
   1093: 'sodium',    // Sodium, Na (mg) — already in mg, no conversion needed
   1079: 'fiber',     // Fiber, total dietary (g) — absent = unknown, never coerced to 0
+  1057: 'caffeine',  // Caffeine (mg) — absent = unknown
   1258: 'saturatedFat', // Fatty acids, total saturated (g) — absent = unknown, never coerced to 0
 };
 
@@ -87,6 +88,17 @@ function extractAddedSugarsFromOFF(product) {
     return Math.round(product.sugars_100g * 10) / 10;
   }
   return null;
+}
+
+// Caffeine (mg) from Open Food Facts. OFF normalises nutriments to grams, so
+// caffeine_100g = 0.032 means 32 mg. Returns null when absent or implausible
+// (over 1 g per 100 g / serving is a data-entry error, not a food).
+function extractCaffeineMgFromOFF(nutriments, suffix) {
+  const g = nutriments[`caffeine_${suffix}`];
+  if (g == null || g === '' || isNaN(Number(g))) return null;
+  const mg = Number(g) * 1000;
+  if (mg < 0 || mg > 1000) return null;
+  return Math.round(mg);
 }
 
 // Extract dietary fiber (g) from Open Food Facts data (fiber_100g / fiber_serving,
@@ -340,7 +352,7 @@ async function searchOpenFoodFacts(query, pageSize = 15) {
         const hasPer100g = nm['energy-kcal_100g'] != null;
         const hasPerServing = nm['energy-kcal_serving'] != null;
 
-        let calories, protein, carbs, fat, sodium, fiber, saturatedFat, servingSize, servingUnit;
+        let calories, protein, carbs, fat, sodium, fiber, saturatedFat, caffeine, servingSize, servingUnit;
 
         if (hasPerServing) {
           calories = Math.round(nm['energy-kcal_serving'] || 0);
@@ -350,6 +362,7 @@ async function searchOpenFoodFacts(query, pageSize = 15) {
           sodium = extractSodiumMgFromOFF(nm, 'serving');
           fiber = extractFiberGFromOFF(nm, 'serving');
           saturatedFat = extractSaturatedFatGFromOFF(nm, 'serving');
+          caffeine = extractCaffeineMgFromOFF(nm, 'serving');
           // Use the full `serving_size` label (e.g. "1 burrito (170g)") rather than
           // grafting the gram qty onto the first matched word (which produced "170 burrito").
           ({ size: servingSize, unit: servingUnit } = parseServingLabel(p.serving_size, p.serving_quantity));
@@ -361,6 +374,7 @@ async function searchOpenFoodFacts(query, pageSize = 15) {
           sodium = extractSodiumMgFromOFF(nm, '100g');
           fiber = extractFiberGFromOFF(nm, '100g');
           saturatedFat = extractSaturatedFatGFromOFF(nm, '100g');
+          caffeine = extractCaffeineMgFromOFF(nm, '100g');
           servingSize = 100;
           servingUnit = 'g';
         } else {
@@ -382,6 +396,7 @@ async function searchOpenFoodFacts(query, pageSize = 15) {
           ...(sodium != null && { sodium }),
           ...(fiber != null && { fiber }),
           ...(saturatedFat != null && { saturatedFat }),
+          ...(caffeine != null && { caffeine }),
           source: 'openfoodfacts',
         };
       })
@@ -411,7 +426,7 @@ export async function lookupBarcode(barcode) {
   const p = data.product;
   const nm = p.nutriments || {};
 
-  let calories, protein, carbs, fat, sodium, fiber, saturatedFat, servingSize, servingUnit;
+  let calories, protein, carbs, fat, sodium, fiber, saturatedFat, caffeine, servingSize, servingUnit;
 
   if (nm['energy-kcal_serving'] != null) {
     // Prefer per-serving values — calories shown match the package label
@@ -422,6 +437,7 @@ export async function lookupBarcode(barcode) {
     sodium   = extractSodiumMgFromOFF(nm, 'serving');
     fiber    = extractFiberGFromOFF(nm, 'serving');
     saturatedFat = extractSaturatedFatGFromOFF(nm, 'serving');
+    caffeine = extractCaffeineMgFromOFF(nm, 'serving');
     ({ size: servingSize, unit: servingUnit } = parseServingLabel(p.serving_size, p.serving_quantity));
   } else {
     // Fall back to per-100g
@@ -432,6 +448,7 @@ export async function lookupBarcode(barcode) {
     sodium   = extractSodiumMgFromOFF(nm, '100g');
     fiber    = extractFiberGFromOFF(nm, '100g');
     saturatedFat = extractSaturatedFatGFromOFF(nm, '100g');
+    caffeine = extractCaffeineMgFromOFF(nm, '100g');
     servingSize = 100;
     servingUnit = 'g';
   }
@@ -448,6 +465,7 @@ export async function lookupBarcode(barcode) {
     ...(sodium != null && { sodium }),
     ...(fiber != null && { fiber }),
     ...(saturatedFat != null && { saturatedFat }),
+    ...(caffeine != null && { caffeine }),
     source: 'openfoodfacts',
     barcode,
   };

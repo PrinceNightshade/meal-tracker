@@ -45,21 +45,19 @@ export function svgIcon(id, size = 16) {
 
 // ── Progress Ring ──
 
-export function renderRing(current, goal, label, unit = '', size = 120, stroke = 10) {
+// Threshold logic: 0-49% = over(red), 50-84% = warn(yellow), 85-100% = good(green), >100% = over(red).
+// `floor` (nursing mode): the goal is a minimum to reach, so going past it stays green.
+export function getRingColorClass(current, goal, { floor = false } = {}) {
   const pct = goal > 0 ? Math.min((current / goal) * 100, 100) : 0;
-  const over = current > goal;
+  if (current > goal && !floor) return 'ring-fill--over';
+  if (pct >= 85) return 'ring-fill--good';
+  if (pct >= 50) return 'ring-fill--warn';
+  return 'ring-fill--over';
+}
 
-  // Threshold logic: 0-49% = over(red), 50-84% = warn(yellow), 85-100% = good(green), >100% = over(red)
-  let colorClass;
-  if (over) {
-    colorClass = 'ring-fill--over';
-  } else if (pct >= 85) {
-    colorClass = 'ring-fill--good';
-  } else if (pct >= 50) {
-    colorClass = 'ring-fill--warn';
-  } else {
-    colorClass = 'ring-fill--over';
-  }
+export function renderRing(current, goal, label, unit = '', size = 120, stroke = 10, { floor = false } = {}) {
+  const pct = goal > 0 ? Math.min((current / goal) * 100, 100) : 0;
+  const colorClass = getRingColorClass(current, goal, { floor });
 
   const r = (size - stroke) / 2;
   const circ = 2 * Math.PI * r;
@@ -82,7 +80,7 @@ export function renderRing(current, goal, label, unit = '', size = 120, stroke =
   wrapper.appendChild(svg);
   wrapper.appendChild(el('div', { className: 'ring-label' }, [
     el('span', { className: 'ring-current', textContent: `${Math.round(current)}` }),
-    el('span', { className: 'ring-goal', textContent: `/ ${goal}${unit}` }),
+    el('span', { className: 'ring-goal', textContent: floor ? `at least ${goal}${unit}` : `/ ${goal}${unit}` }),
     el('span', { className: 'ring-name', textContent: label }),
   ]));
   return wrapper;
@@ -194,7 +192,19 @@ export function getMacroFooterStatus(totals, goals) {
   const carbsGoal = goals.carbs && goals.carbs > 0 ? goals.carbs : 200;
   const fatGoal = goals.fat && goals.fat > 0 ? goals.fat : 65;
   const satFatGoal = goals.satFatGoal && goals.satFatGoal > 0 ? goals.satFatGoal : 20;
+  // Nursing mode demotes sugar and sodium into this footer too (still logged,
+  // still escalate) so the headline lines can carry water and caffeine.
+  const nursing = !!goals.nursing;
+  const sugar = totals.addedSugars || 0;
+  const sodium = totals.sodium || 0;
+  const sugarGoal = goals.addedSugars && goals.addedSugars > 0 ? goals.addedSugars : 25;
+  const sodiumGoal = goals.sodiumGoal && goals.sodiumGoal > 0 ? goals.sodiumGoal : 2300;
   return {
+    nursing, sugar, sodium, sugarGoal, sodiumGoal,
+    sodiumIncomplete: !!totals.sodiumIncomplete,
+    sugarHigh: nursing && sugar > sugarGoal * MACRO_FOOTER_THRESHOLD,
+    // Known sodium is a floor, so an overage on known data is genuine.
+    sodiumHigh: nursing && sodium > sodiumGoal * MACRO_FOOTER_THRESHOLD,
     carbs, fat, satFat, satFatIncomplete, carbsGoal, fatGoal, satFatGoal,
     carbsHigh: carbs > carbsGoal * MACRO_FOOTER_THRESHOLD,
     // Keys off KNOWN saturated fat only (unknowns are never guessed at). The
@@ -207,10 +217,21 @@ export function getMacroFooterStatus(totals, goals) {
 
 // The footer's one-line text (calm totals by default; alert copy when high).
 export function getMacroFooterText(totals, goals) {
-  const { carbs, fat, satFat, satFatIncomplete, carbsGoal, satFatGoal, carbsHigh, satFatHigh } = getMacroFooterStatus(totals, goals);
+  const st = getMacroFooterStatus(totals, goals);
+  const { carbs, fat, satFat, satFatIncomplete, carbsGoal, satFatGoal, carbsHigh, satFatHigh } = st;
 
   // When sat fat is partly unknown the total is a floor, so say "at least".
   const satFatText = satFatIncomplete ? `at least ${satFat}g` : `${satFat}g`;
+
+  if (st.nursing) {
+    const highs = [];
+    if (carbsHigh) highs.push(`carbs ${carbs}g vs ${carbsGoal}g`);
+    if (satFatHigh) highs.push(`saturated fat ${satFatText} vs ${satFatGoal}g`);
+    if (st.sugarHigh) highs.push(`sugar ${st.sugar}g vs ${st.sugarGoal}g`);
+    if (st.sodiumHigh) highs.push(`sodium ${st.sodiumIncomplete ? 'at least ' : ''}${st.sodium}mg vs ${st.sodiumGoal}mg`);
+    if (highs.length) return `Running high \u2014 ${highs.join(', ')}.`;
+    return `Carbs ${carbs}g \u00B7 Fat ${fat}g \u00B7 Sugar ${st.sugar}g \u00B7 Sodium ${st.sodiumIncomplete ? '~' : ''}${st.sodium}mg`;
+  }
 
   if (carbsHigh && satFatHigh) {
     return `Carbs and saturated fat running high \u2014 ${carbs}g vs ${carbsGoal}g carbs, ${satFatText} vs ${satFatGoal}g saturated fat limit.`;
@@ -228,8 +249,9 @@ export function getMacroFooterText(totals, goals) {
 }
 
 export function renderMacroFooter(totals, goals) {
-  const { carbs, fat, satFat, satFatIncomplete, carbsGoal, fatGoal, satFatGoal, carbsHigh, satFatHigh } = getMacroFooterStatus(totals, goals);
-  const alert = carbsHigh || satFatHigh;
+  const st = getMacroFooterStatus(totals, goals);
+  const { carbs, fat, satFat, satFatIncomplete, carbsGoal, fatGoal, satFatGoal, carbsHigh, satFatHigh } = st;
+  const alert = carbsHigh || satFatHigh || st.sugarHigh || st.sodiumHigh;
   const text = getMacroFooterText(totals, goals);
 
   const chevron = el('span', { className: 'macro-footer__chevron', textContent: '\u203A' });
@@ -250,6 +272,10 @@ export function renderMacroFooter(totals, goals) {
     renderMacroCard('CARBS', carbs, carbsGoal, 'g', false, { bloom: false }),
     renderMacroCard('FAT', fat, fatGoal, 'g', false, { bloom: false }),
     satFatCard,
+    ...(st.nursing ? [
+      renderMacroCard('SUGAR', st.sugar, st.sugarGoal, 'g', true),
+      renderMacroCard('SODIUM', st.sodium, st.sodiumGoal, 'mg', true, { incomplete: st.sodiumIncomplete }),
+    ] : []),
   ]);
 
   const wrapper = el('div', { className: 'macro-footer', 'data-usage-section': 'macro-footer' }, [toggle, detail]);
@@ -280,11 +306,66 @@ function renderMacroLine(...args) {
   return line;
 }
 
-export function renderDailySummary(totals, goals) {
+// Nursing mode: when to say something about the calorie floor. Quiet during the
+// day (the ring already shows progress); speaks up in the evening while there is
+// still time to eat, or on a past day that ended well short.
+// Pure. Returns { headline, sub } or null.
+export function getFloorNote(totals, goals, { isToday = false, hour = 0, logged = false } = {}) {
+  if (!goals.nursing || !logged) return null;
+  const floor = goals.calories > 0 ? goals.calories : 0;
+  if (!floor) return null;
+  const cals = totals.calories || 0;
+  const gap = Math.round(floor - cals);
+  if (isToday) {
+    if (hour < 17 || cals >= floor * 0.75) return null;
+    const proteinShort = (totals.protein || 0) < (goals.protein || 0) * 0.75;
+    return {
+      headline: `${gap} to go before your floor`,
+      sub: proteinShort ? 'Something with protein would close most of it.' : 'A snack or a bigger dinner would close it.',
+    };
+  }
+  if (cals >= floor * 0.85) return null;
+  return { headline: `Ended ${gap} under your floor`, sub: '' };
+}
+
+export function renderFloorNote(note) {
+  return el('div', { className: 'sodium-note floor-note', 'data-usage-el': 'floor-note' }, [
+    el('p', { className: 'sodium-note__headline', textContent: note.headline }),
+    ...(note.sub ? [el('p', { className: 'sodium-note__swap', textContent: note.sub })] : []),
+  ]);
+}
+
+// Nursing mode headline lines: BUILD TOWARD protein / fiber / water, KEEP UNDER
+// caffeine. Sugar and sodium move to the footer. `water` is the day's cup count.
+function renderNursingLines(totals, goals, { water = 0, onAddWater } = {}) {
+  const fiberGoal = goals.fiberGoal && goals.fiberGoal > 0 ? goals.fiberGoal : 30;
+  const waterGoal = goals.waterGoal && goals.waterGoal > 0 ? goals.waterGoal : 12;
+  const caffeineGoal = goals.caffeineGoal && goals.caffeineGoal > 0 ? goals.caffeineGoal : 300;
+  const caption = (text) => el('div', { className: 'macro-group-caption', 'data-usage-el': 'macro-caption', textContent: text });
+
+  const waterLine = renderMacroLine('WATER', water, waterGoal, ' cups', false, { overIsFine: true });
+  if (onAddWater) {
+    const plus = el('button', { className: 'round-ghost water-line__add', type: 'button', 'aria-label': 'Add a cup of water', onClick: onAddWater });
+    plus.appendChild(svgIcon('i-plus', 12));
+    waterLine.querySelector('.macro-card__value').appendChild(plus);
+  }
+
+  return el('div', { className: 'macro-lines', 'data-usage-section': 'macro-cards' }, [
+    caption('BUILD TOWARD'),
+    renderMacroLine('PROTEIN', totals.protein || 0, goals.protein || 90, 'g', false, { overIsFine: true }),
+    renderMacroLine('FIBER', totals.fiber || 0, fiberGoal, 'g', false, { incomplete: !!totals.fiberIncomplete, missing: 'fiber', overIsFine: true }),
+    waterLine,
+    caption('KEEP UNDER'),
+    renderMacroLine('CAFFEINE', totals.caffeine || 0, caffeineGoal, 'mg', true, { incomplete: !!totals.caffeineIncomplete, missing: 'caffeine' }),
+  ]);
+}
+
+export function renderDailySummary(totals, goals, opts = {}) {
   const card = el('div', { className: 'daily-summary daily-summary--compact', 'data-usage-el': 'summary-card' });
+  const nursing = !!goals.nursing;
 
   const ring = el('div', { className: 'rings-container', 'data-usage-section': 'ring', 'data-usage-el': 'calorie-ring' }, [
-    renderRing(totals.calories, goals.calories, 'Calories', '', 104, 9),
+    renderRing(totals.calories, goals.calories, 'Calories', '', 104, 9, { floor: nursing }),
   ]);
 
   // "Build toward": protein / fiber — exceeding is fine (never red), and each
@@ -295,7 +376,7 @@ export function renderDailySummary(totals, goals) {
   const sugarGoal = goals.addedSugars && goals.addedSugars > 0 ? goals.addedSugars : 25;
   const sodiumGoal = goals.sodiumGoal && goals.sodiumGoal > 0 ? goals.sodiumGoal : 2300;
   const caption = (text) => el('div', { className: 'macro-group-caption', 'data-usage-el': 'macro-caption', textContent: text });
-  const lines = el('div', { className: 'macro-lines', 'data-usage-section': 'macro-cards' }, [
+  const lines = nursing ? renderNursingLines(totals, goals, opts) : el('div', { className: 'macro-lines', 'data-usage-section': 'macro-cards' }, [
     caption('BUILD TOWARD'),
     renderMacroLine('PROTEIN', totals.protein || 0, goals.protein || 150, 'g', false, { overIsFine: true }),
     renderMacroLine('FIBER', totals.fiber || 0, fiberGoal, 'g', false, { incomplete: !!totals.fiberIncomplete, missing: 'fiber', overIsFine: true }),
@@ -318,7 +399,13 @@ export function renderDailySummary(totals, goals) {
 export function getWeekBars(days, goals) {
   const fiberGoal = goals.fiberGoal && goals.fiberGoal > 0 ? goals.fiberGoal : 30;
   const sodiumGoal = goals.sodiumGoal && goals.sodiumGoal > 0 ? goals.sodiumGoal : 2300;
-  const defs = [
+  // Nursing mode: the week is about eating and drinking enough — calories
+  // against the floor, protein, water (totals.water = that day's cups).
+  const defs = goals.nursing ? [
+    { key: 'calories', label: 'CALORIES', goal: goals.calories || 2400, build: true },
+    { key: 'protein', label: 'PROTEIN', goal: goals.protein || 90, build: true },
+    { key: 'water', label: 'WATER', goal: goals.waterGoal > 0 ? goals.waterGoal : 12, build: true },
+  ] : [
     { key: 'protein', label: 'PROTEIN', goal: goals.protein || 150, build: true },
     { key: 'fiber', label: 'FIBER', goal: fiberGoal, build: true },
     { key: 'sodium', label: 'SODIUM', goal: sodiumGoal, build: false, incompleteKey: 'sodiumIncomplete' },
@@ -377,6 +464,28 @@ export function renderWeekBars(days, goals) {
   card.appendChild(el('div', { className: 'week-bars__days' }, days.map(d =>
     el('span', { textContent: new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'narrow' }) }))));
   return card;
+}
+
+// ── Nursing nutrients (Trends, nursing mode) ──
+// Calcium, iodine, choline and DHA matter more while nursing, but food-database
+// coverage for them is too sparse to total honestly. So, like potassium, they are
+// GUIDANCE (foods worth eating), never a tracked number.
+export const NURSING_FOODS = [
+  { nutrient: 'Choline', foods: 'Eggs, chicken, beef, salmon' },
+  { nutrient: 'Calcium', foods: 'Yogurt, milk, cheese, fortified soy milk, sardines' },
+  { nutrient: 'Iodine', foods: 'Dairy, eggs, cod, iodized salt' },
+  { nutrient: 'DHA', foods: 'Salmon, sardines, trout' },
+];
+
+export function renderNursingFoodsCard() {
+  return el('div', { className: 'daily-summary nursing-foods', 'data-usage-section': 'nursing-foods' }, [
+    el('h3', { className: 'nursing-foods__hed', textContent: 'Foods worth keeping in rotation' }),
+    el('p', { className: 'nursing-foods__sub', textContent: 'Nursing raises the need for a few nutrients that food labels rarely list, so they are suggested here, not totalled.' }),
+    ...NURSING_FOODS.map(row => el('div', { className: 'nursing-foods__row' }, [
+      el('span', { className: 'nursing-foods__nutrient', textContent: row.nutrient }),
+      el('span', { className: 'nursing-foods__list', textContent: row.foods }),
+    ])),
+  ]);
 }
 
 // ── Opportunity card (top of Trends) ──
@@ -467,7 +576,7 @@ export function renderWellnessStrip(stats, { onEmptyClick } = {}) {
 
 // ── Meal Section ──
 
-export function renderMealSection(mealType, foods, { onAdd, onRemove, onToggleFav, onFoodClick, onSaveMeal }, favorites = []) {
+export function renderMealSection(mealType, foods, { onAdd, onRemove, onToggleFav, onFoodClick, onSaveMeal }, favorites = [], { showCaffeine = false } = {}) {
   const mealIconMap = {
     breakfast: 'i-meal-breakfast',
     lunch:     'i-meal-lunch',
@@ -512,7 +621,9 @@ export function renderMealSection(mealType, foods, { onAdd, onRemove, onToggleFa
     });
     removeBtn.appendChild(svgIcon('i-close', 14));
 
-    const detailText = servLabel ? `${servLabel} — ${cals} cal` : `${cals} cal`;
+    const caffeineMg = showCaffeine && food.caffeine > 0 ? Math.round(food.caffeine * (food.servings || 1)) : 0;
+    const detailText = (servLabel ? `${servLabel} — ${cals} cal` : `${cals} cal`)
+      + (caffeineMg ? ` \u00B7 ${caffeineMg} mg caffeine` : '');
     const foodItemEl = el('div', { className: 'food-item' }, [
       el('div', { className: 'food-info' }, [
         el('span', { className: 'food-name', textContent: food.name }),
@@ -693,6 +804,11 @@ export function renderFoodModal(food, goals, { onSave, onDelete } = {}) {
     ? null
     : Math.round(food.sodium * (food.servings || 1));
 
+  // Caffeine (nursing mode only): blank = unknown, never coerced to 0.
+  const currentCaffeine = (food.caffeine === undefined || food.caffeine === null)
+    ? null
+    : Math.round(food.caffeine * (food.servings || 1));
+
   const getPercent = (val, goal) => goal > 0 ? Math.round((val / goal) * 100) : 0;
   const fiberGoal = goals.fiberGoal && goals.fiberGoal > 0 ? goals.fiberGoal : 30;
   const satFatGoal = goals.satFatGoal && goals.satFatGoal > 0 ? goals.satFatGoal : 20;
@@ -778,6 +894,12 @@ export function renderFoodModal(food, goals, { onSave, onDelete } = {}) {
             }),
           ]),
         ] : []),
+        ...(goals.nursing ? [
+          el('div', { className: 'nutrition-row' }, [
+            el('span', { textContent: 'Caffeine' }),
+            el('span', { className: 'nutrition-value', textContent: currentCaffeine != null ? `${currentCaffeine}mg` : 'None listed' }),
+          ]),
+        ] : []),
       ]),
     ]),
 
@@ -798,6 +920,7 @@ export function renderFoodModal(food, goals, { onSave, onDelete } = {}) {
             const satFatInput  = modal.querySelector('.nutrition-edit-satfat');
             const sugarsInput  = modal.querySelector('.nutrition-edit-sugars');
             const sodiumInput  = modal.querySelector('.nutrition-edit-sodium');
+            const caffeineInput = modal.querySelector('.nutrition-edit-caffeine');
             const saveCheckbox = modal.querySelector('.save-correction-checkbox');
             nutritionEdits = {
               calories: parseFloat(calsInput.value)    || 0,
@@ -813,6 +936,7 @@ export function renderFoodModal(food, goals, { onSave, onDelete } = {}) {
             if (sugarsInput) nutritionEdits.addedSugars = parseFloat(sugarsInput.value) || 0;
             // Blank sodium stays unknown rather than being saved as 0 (mirrors fiber).
             if (sodiumInput && sodiumInput.value.trim() !== '') nutritionEdits.sodium = parseFloat(sodiumInput.value) || 0;
+            if (caffeineInput && caffeineInput.value.trim() !== '') nutritionEdits.caffeine = parseFloat(caffeineInput.value) || 0;
           }
           onSave?.(newServings, nutritionEdits);
         },
@@ -848,6 +972,7 @@ export function renderFoodModal(food, goals, { onSave, onDelete } = {}) {
       ...(goals.sodiumGoal && goals.sodiumGoal > 0
         ? [{ cls: 'nutrition-edit-sodium', val: currentSodium ?? '', unit: 'mg' }]
         : []),
+      ...(goals.nursing ? [{ cls: 'nutrition-edit-caffeine', val: currentCaffeine ?? '', unit: 'mg' }] : []),
     ];
 
     rows.forEach((row, i) => {
@@ -879,7 +1004,7 @@ export function renderFoodModal(food, goals, { onSave, onDelete } = {}) {
 // ── Water Chip (action-row version) ──
 // Returns the chip element that fits inside the .action-row
 
-export function renderWaterChip(water, { onAdd, onSet } = {}) {
+export function renderWaterChip(water, { onAdd, onSet, goalText = '/8 gl' } = {}) {
   const chip = el('div', { className: 'water-chip', 'data-tappable': '' }); // pointer handlers below
 
   // Left: icon + label + value
@@ -892,7 +1017,7 @@ export function renderWaterChip(water, { onAdd, onSet } = {}) {
   const valueEl = el('div', { className: 'water-chip__value' });
   const boldEl = el('b', { textContent: String(water) });
   valueEl.appendChild(boldEl);
-  valueEl.appendChild(el('span', { textContent: '/8 gl' }));
+  valueEl.appendChild(el('span', { textContent: goalText }));
   infoEl.appendChild(valueEl);
 
   // Plus ghost button
