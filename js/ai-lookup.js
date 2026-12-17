@@ -1,9 +1,14 @@
 // ai-lookup.js — "Look it up with AI": client for the aiFoodLookup Cloud Function.
 //
 // lookupFoodText(query) / lookupFoodPhoto(file, { hint }) POST to the function with
-// the signed-in user's Firebase ID token and resolve to an array of review items
+// the signed-in user's Firebase ID token and resolve to { items, cached, cachedAt }
 // (never auto-added — the review sheet in app.js is mandatory). Failures reject with
 // an AiLookupError whose `.message` is already friendly and safe to show.
+//
+// Shared answer cache (server-side, aiCache collection): a text lookup someone already
+// ran comes back instantly and free; findCachedAnswers(query) surfaces those saved
+// answers in search as you type. fillMissingNutrients(food, missing) asks for only the
+// unknown fields (sodium, fiber, …) of a database food.
 
 import { getIdToken } from './firebase.js';
 import { logError } from './errorlog.js';
@@ -99,8 +104,8 @@ async function post(body, signal) {
   try { data = await res.json(); } catch { /* non-JSON error page */ }
 
   if (res.ok) {
-    if (!data || !Array.isArray(data.items)) throw new AiLookupError('failed', MESSAGES.failed, 'malformed response');
-    return data.items;
+    if (!data || typeof data !== 'object') throw new AiLookupError('failed', MESSAGES.failed, 'malformed response');
+    return data;
   }
   const serverMsg = data && typeof data.message === 'string' ? data.message : null;
   if (res.status === 401) throw new AiLookupError('signed-out', MESSAGES['signed-out']);
@@ -136,10 +141,13 @@ async function run(mode, hasNote, makeBody, signal) {
   let outcome = 'ok';
   let count = 0;
   try {
-    const items = toReviewItems(await post(await makeBody(), signal));
+    const data = await post(await makeBody(), signal);
+    if (!Array.isArray(data.items)) throw new AiLookupError('failed', MESSAGES.failed, 'malformed response');
+    const items = toReviewItems(data.items);
     count = items.length;
     if (!count) outcome = 'empty';
-    return items;
+    else if (data.cached) outcome = 'cached';
+    return { items, cached: !!data.cached, cachedAt: data.cachedAt || null };
   } catch (e) {
     if (e instanceof AiLookupError) {
       outcome = e.code === 'signed-out' ? 'signed_out' : e.code;
@@ -156,9 +164,87 @@ async function run(mode, hasNote, makeBody, signal) {
   }
 }
 
-/** Text lookup → review items ([] when nothing reliable was found). */
-export function lookupFoodText(query, { signal } = {}) {
-  return run('text', false, () => ({ mode: 'text', query: String(query).trim() }), signal);
+/**
+ * Text lookup → { items, cached, cachedAt } (items [] when nothing reliable was found).
+ * A saved answer for the same words comes back instantly unless `fresh` is set.
+ */
+export function lookupFoodText(query, { signal, fresh = false } = {}) {
+  return run('text', false, () => {
+    const body = { mode: 'text', query: String(query).trim() };
+    if (fresh) body.fresh = true;
+    return body;
+  }, signal);
+}
+
+/**
+ * Saved AI answers whose words start with what's typed — for search, as you type.
+ * Free (no AI call, no quota) and silent: any failure (signed out, offline, an older
+ * deployed function) just means no saved answers. Resolves to
+ * [{ query, items, cachedAt }], items already shaped like review items.
+ */
+export async function findCachedAnswers(query, { signal } = {}) {
+  const q = String(query || '').trim();
+  if (q.length < 3) return [];
+  try {
+    const data = await post({ mode: 'cached', query: q }, signal);
+    const answers = Array.isArray(data.answers) ? data.answers : [];
+    return answers.map((a) => {
+      const items = toReviewItems(Array.isArray(a && a.items) ? a.items : []);
+      return items.length && typeof a.query === 'string' ? { query: a.query, items, cachedAt: a.cachedAt || null } : null;
+    }).filter(Boolean);
+  } catch (e) {
+    return [];
+  }
+}
+
+export const FILLABLE = ['sodium', 'fiber', 'saturatedFat', 'addedSugars']; // sodium first: Eric's #1 BP lever
+
+/** The fillable nutrients this food doesn't know (null/undefined — never a real 0). */
+export function missingNutrients(food) {
+  if (!food) return [];
+  return FILLABLE.filter((k) => food[k] == null);
+}
+
+/**
+ * Ask AI for just the missing nutrients of a database food, for the food's own serving.
+ * Resolves to { values: {sodium: 480, fiber: null, …}, confidence, source, cached };
+ * a value the AI couldn't find stays null. Rejects with AiLookupError like the others.
+ */
+export async function fillMissingNutrients(food, missing, { signal } = {}) {
+  const started = Date.now();
+  let outcome = 'ok';
+  try {
+    const f = {};
+    for (const k of ['name', 'brand', 'servingUnit']) if (typeof food[k] === 'string' && food[k]) f[k] = food[k];
+    for (const k of ['servingSize', 'calories', 'protein', 'carbs', 'fat', ...FILLABLE]) {
+      if (typeof food[k] === 'number' && Number.isFinite(food[k])) f[k] = food[k];
+    }
+    const data = await post({ mode: 'fill', food: f, missing }, signal);
+    const values = {};
+    for (const k of missing) {
+      const v = data.values && data.values[k];
+      values[k] = typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
+    }
+    if (missing.every((k) => values[k] == null)) outcome = 'empty';
+    else if (data.cached) outcome = 'cached';
+    return {
+      values,
+      confidence: ['high', 'medium', 'low'].includes(data.confidence) ? data.confidence : 'low',
+      source: data.source && /^https?:\/\//i.test(data.source.url || '') ? { title: data.source.title || data.source.url, url: data.source.url } : null,
+      cached: !!data.cached,
+    };
+  } catch (e) {
+    if (e instanceof AiLookupError) {
+      outcome = e.code === 'signed-out' ? 'signed_out' : e.code;
+      if (e.code === 'failed') logError('ai-fill', new Error(`ai-fill: ${e.detail || 'failed'}`));
+    } else {
+      outcome = 'failed';
+      logError('ai-fill', e);
+    }
+    throw e;
+  } finally {
+    usage.track('ai_fill', { outcome, ms: Date.now() - started, fields: missing.length });
+  }
 }
 
 /** Photo lookup (+ optional note typed by the user) → review items. */

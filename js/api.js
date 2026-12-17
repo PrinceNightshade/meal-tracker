@@ -143,6 +143,41 @@ export function normalizeFoodKey(name) {
     .trim();
 }
 
+// ── Match strength ──
+// Local search (COMMON_FOODS, My Foods, history) already requires every typed word,
+// but USDA / Open Food Facts are fuzzy: "tj mandarin chicken" brings back plain
+// chicken thighs. A result is a STRONG match when every meaningful word of the
+// query starts a word of its name or brand ("chick" → "chicken", "joes" → "Joe's",
+// "eggs" → "egg"); anything else is LOOSE. The add sheet folds loose matches away
+// and moves "Look it up with AI" up when nothing is strong.
+const MATCH_STOPWORDS = new Set(['a', 'an', 'the', 'of', 'with', 'and', 'in', 'on', 'w', 'for', 'my', 'some']);
+
+const matchKey = (s) => normalizeFoodKey(String(s || '').replace(/['’]/g, ''));
+
+export function queryTokens(query) {
+  return matchKey(query).split(' ').filter(w => w && !MATCH_STOPWORDS.has(w));
+}
+
+export function isStrongMatch(query, food) {
+  const tokens = queryTokens(query);
+  if (!tokens.length) return true;
+  const words = matchKey(`${food && food.name} ${(food && food.brand) || ''}`).split(' ').filter(Boolean);
+  return tokens.every((t) => {
+    const stems = [t];
+    if (t.length > 3 && t.endsWith('es')) stems.push(t.slice(0, -2));
+    if (t.length > 3 && t.endsWith('s')) stems.push(t.slice(0, -1));
+    return words.some(w => stems.some(s => w.startsWith(s)));
+  });
+}
+
+/** Split foods into { strong, loose } for `query`, keeping each list's order. */
+export function partitionByMatch(query, foods) {
+  const strong = [];
+  const loose = [];
+  for (const f of foods || []) (isStrongMatch(query, f) ? strong : loose).push(f);
+  return { strong, loose };
+}
+
 export function searchCommonFoods(query) {
   const queryLower = query.toLowerCase();
   const queryWords = queryLower.split(/\s+/);

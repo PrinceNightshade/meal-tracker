@@ -1,6 +1,6 @@
 // app.js — Main entry point
 import * as store from './store.js';
-import { searchCommonFoods, searchFoodsFromAPI, lookupBarcode, debounce, getCommonFood, normalizeFoodKey, findLowerSodiumSwap } from './api.js';
+import { searchCommonFoods, searchFoodsFromAPI, lookupBarcode, debounce, getCommonFood, normalizeFoodKey, findLowerSodiumSwap, partitionByMatch } from './api.js';
 import * as ui from './ui.js';
 import * as fb from './firebase.js';
 import * as analytics from './analytics.js';
@@ -9,7 +9,7 @@ import { initSW } from './sw-manager.js';
 import * as usage from './usage.js';
 import { initGestures } from './gestures.js';
 import { initErrorLog, logError, setErrorSink, flushErrors } from './errorlog.js';
-import { lookupFoodText, lookupFoodPhoto, AiLookupError, MAX_HINT as AI_MAX_HINT } from './ai-lookup.js';
+import { lookupFoodText, lookupFoodPhoto, findCachedAnswers, fillMissingNutrients, missingNutrients, AiLookupError, MAX_HINT as AI_MAX_HINT } from './ai-lookup.js';
 
 // Always-on error log (no personal data) + opt-in usage recording. The Firestore
 // writes are injected so these modules stay import-light and testable.
@@ -1205,8 +1205,13 @@ function openAddFoodModal(mealType, opts = {}) {
   const recents = store.getRecentFoodsByMealType(mealType, 20);
 
   // origins: where each result came from (for search_pick); apiArrived: phase-2 landed
-  // settled: phase 2 finished (or was skipped) for the current query — gates the AI row.
-  const state = { results: [], savedMeals: [], loading: false, origins: new Map(), apiArrived: false, settled: false };
+  // settled: phase 2 finished (or was skipped) for the current query.
+  // aiCached: shared saved AI answers matching the query; looseOpen: loose matches unfolded.
+  // shown: the single-food rows in display order (for search_pick rank).
+  const state = {
+    results: [], savedMeals: [], loading: false, origins: new Map(), apiArrived: false, settled: false,
+    aiCached: [], looseOpen: false, shown: [], looseSet: new Set(), localCount: 0,
+  };
 
   // Multi-select state for recents/favorites — keyed by food name (lowercased) so the same
   // food can't be selected twice across both lists. Value is the food object to add.
@@ -1306,17 +1311,34 @@ function openAddFoodModal(mealType, opts = {}) {
   const resultsList = ui.el('div', { className: 'search-results' });
 
   let apiSearchToken = 0; // cancels stale API responses when query changes
+  let cacheToken = 0;     // same, for the saved-AI-answer lookup
 
   const doSearch = debounce((query) => {
+    ++cacheToken;
     if (query.length < 3) {
+      ++apiSearchToken;
       resultsList.innerHTML = '';
       state.results = [];
       state.savedMeals = [];
+      state.aiCached = [];
       state.settled = false;
       return;
     }
     state.apiArrived = false;
     state.settled = false;
+    state.aiCached = [];
+    state.looseOpen = false;
+
+    // Saved AI answers (shared across accounts, free, no quota) — runs alongside both
+    // phases; silently empty when signed out or offline.
+    if (fb.getCurrentUser()) {
+      const ct = cacheToken;
+      findCachedAnswers(query).then((answers) => {
+        if (ct !== cacheToken || !answers.length) return;
+        state.aiCached = answers;
+        renderResults();
+      });
+    }
 
     // ── Phase 1: instant local results ──
     const myFoodResults = store.searchMyFoods(query);
@@ -1345,14 +1367,10 @@ function openAddFoodModal(mealType, opts = {}) {
     // Skip API entirely if we already have plenty of local matches
     if (state.results.length >= 8) return;
 
-    const token = ++apiSearchToken;
-    // Small indicator that more results may be coming
-    const hint = ui.el('div', { className: 'search-hint', textContent: 'Searching online…' });
-    resultsList.appendChild(hint);
+    const token = ++apiSearchToken; // renderResults shows "Searching online…" until settled
 
     searchFoodsFromAPI(query, 15, seen).then(apiResults => {
       if (token !== apiSearchToken) return; // query changed, discard
-      hint.remove();
       state.settled = true;
       if (apiResults.length > 0) {
         state.results = [...state.results, ...apiResults];
@@ -1363,7 +1381,6 @@ function openAddFoodModal(mealType, opts = {}) {
       renderResults(); // also (re)draws the "Look it up with AI" row now that search has settled
     }).catch(() => {
       if (token !== apiSearchToken) return;
-      hint.remove();
       state.settled = true;
       renderResults();
     });
@@ -1371,14 +1388,30 @@ function openAddFoodModal(mealType, opts = {}) {
 
   searchInput.addEventListener('input', () => doSearch(searchInput.value.trim()));
 
+  // Result order: saved meals → strong matches (your foods, history, common foods, saved
+  // AI answers, then online results that match every word) → "Look it up with AI" →
+  // loose online matches, folded behind one row. When nothing matches strongly, the AI
+  // option moves to the top instead of sitting under a pile of loose results.
   function renderResults() {
     resultsList.innerHTML = '';
-    const modalContent = ui.$('#modal .modal-content');
-    if (state.results.length === 0 && state.savedMeals.length === 0) {
-      resultsList.innerHTML = '<div class="no-results">No results found</div>';
-      if (state.settled) resultsList.appendChild(buildAiRow(true));
-      return;
+    const query = searchInput.value.trim();
+    const isOnline = (f) => !['myfoods', 'history', 'common'].includes(state.origins.get(f));
+    const local = state.results.filter(f => !isOnline(f));
+    const { strong: strongApi, loose } = partitionByMatch(query, state.results.filter(isOnline));
+    const strong = [...local, ...strongApi];
+    // A saved AI answer you've already logged shows up as history — don't list it twice.
+    const listed = new Set(state.results.map(f => normalizeFoodKey(f.name)));
+    const aiCached = state.aiCached.filter(a => !listed.has(normalizeFoodKey(a.items[0].name)));
+    const hasStrong = strong.length > 0 || state.savedMeals.length > 0 || aiCached.length > 0;
+    state.shown = [...strong, ...(state.looseOpen ? loose : [])];
+    state.localCount = local.length;
+    state.looseSet = new Set(loose);
+
+    if (!hasStrong) {
+      // Top slot: prominent AI card. Below it, any loose matches stay folded.
+      resultsList.appendChild(buildAiRow(true, loose.length > 0));
     }
+
     // Saved meals whose name matches float to the top, ahead of single foods
     state.savedMeals.forEach((meal, i) => {
       resultsList.appendChild(buildSavedMealRow(meal, () => {
@@ -1387,68 +1420,130 @@ function openAddFoodModal(mealType, opts = {}) {
         renderSavedMealsSection();
       }, i + 1));
     });
-    for (const food of state.results) {
-      const isMyFood = food.source === 'myfoods';
-      const label = food.brand ? `${food.name} (${food.brand})` : food.name;
-      const nameEl = ui.el('span', { className: 'result-name' });
-      nameEl.textContent = label;
-      if (isMyFood) {
-        const badge = ui.el('span', { className: 'my-food-badge', textContent: 'My Food' });
-        nameEl.appendChild(badge);
-      }
-      const removeBtnSearch = (() => {
-        const b = ui.el('button', {
-          className: 'btn-icon btn-remove',
-          title: 'Remove from My Foods',
-          onClick: (e) => {
-            e.stopPropagation();
-            store.deleteMyFood(food.myFoodId);
-            fb.pushMyFoods(store.getMyFoods());
-            doSearch.flush ? doSearch.flush() : renderResults();
-            state.results = state.results.filter(f => f.myFoodId !== food.myFoodId);
-            renderResults();
-          },
-        });
-        b.appendChild(ui.svgIcon('i-close', 14));
-        return b;
-      })();
-      const addBtnSearch = ui.el('button', { className: 'btn-icon' });
-      addBtnSearch.appendChild(ui.svgIcon('i-plus', 16));
+    local.forEach(food => resultsList.appendChild(buildFoodRow(food)));
+    aiCached.forEach((answer, i) => resultsList.appendChild(buildCachedAiRow(answer, i)));
+    strongApi.forEach(food => resultsList.appendChild(buildFoodRow(food)));
 
-      const actions = isMyFood
-        ? ui.el('div', { className: 'result-actions' }, [removeBtnSearch, addBtnSearch])
-        : (() => {
-          const b = ui.el('button', { className: 'btn-icon' });
-          b.appendChild(ui.svgIcon('i-plus', 16));
-          return b;
-        })();
-
-      const row = ui.el('div', { className: 'result-row', onClick: () => selectFood(food) }, [
-        ui.el('div', { className: 'result-info' }, [
-          nameEl,
-          ui.el('span', {
-            className: 'result-macros',
-            textContent: `${ui.formatMacroLine(food)}${ui.formatServing(food) ? `  per ${ui.formatServing(food)}` : ''}`,
-          }),
-        ]),
-        actions,
-      ]);
-      resultsList.appendChild(row);
+    if (!state.settled) {
+      resultsList.appendChild(ui.el('div', { className: 'search-hint', textContent: 'Searching online…' }));
     }
-    if (state.settled) resultsList.appendChild(buildAiRow(false));
+    if (hasStrong) resultsList.appendChild(buildAiRow(false));
+
+    if (loose.length) {
+      resultsList.appendChild(ui.el('button', {
+        className: 'loose-toggle',
+        type: 'button',
+        'aria-expanded': String(state.looseOpen),
+        onClick: () => {
+          state.looseOpen = !state.looseOpen;
+          if (state.looseOpen) usage.track('search_loose_open', { qLen: query.length, loose: loose.length });
+          renderResults();
+        },
+      }, [
+        ui.el('span', { textContent: state.looseOpen ? 'Hide loose matches' : `Show ${loose.length} loose match${loose.length === 1 ? '' : 'es'}` }),
+        ui.svgIcon('i-chevron-right', 14),
+      ]));
+      if (state.looseOpen) loose.forEach(food => resultsList.appendChild(buildFoodRow(food)));
+    } else if (!hasStrong && state.settled) {
+      resultsList.appendChild(ui.el('div', { className: 'no-results', textContent: 'Nothing in the food database for that' }));
+    }
   }
 
-  // "Look it up with AI": prominent when search came up empty, a quiet link under results.
-  function buildAiRow(prominent) {
+  function buildFoodRow(food) {
+    const isMyFood = food.source === 'myfoods';
+    const label = food.brand ? `${food.name} (${food.brand})` : food.name;
+    const nameEl = ui.el('span', { className: 'result-name' });
+    nameEl.textContent = label;
+    if (isMyFood) {
+      const badge = ui.el('span', { className: 'my-food-badge', textContent: 'My Food' });
+      nameEl.appendChild(badge);
+    }
+    const plusBtn = () => {
+      const b = ui.el('button', { className: 'btn-icon' });
+      b.appendChild(ui.svgIcon('i-plus', 16));
+      return b;
+    };
+    let actions;
+    if (isMyFood) {
+      const removeBtnSearch = ui.el('button', {
+        className: 'btn-icon btn-remove',
+        title: 'Remove from My Foods',
+        onClick: (e) => {
+          e.stopPropagation();
+          store.deleteMyFood(food.myFoodId);
+          fb.pushMyFoods(store.getMyFoods());
+          state.results = state.results.filter(f => f.myFoodId !== food.myFoodId);
+          renderResults();
+        },
+      });
+      removeBtnSearch.appendChild(ui.svgIcon('i-close', 14));
+      actions = ui.el('div', { className: 'result-actions' }, [removeBtnSearch, plusBtn()]);
+    } else {
+      actions = plusBtn();
+    }
+    return ui.el('div', { className: 'result-row', onClick: () => selectFood(food) }, [
+      ui.el('div', { className: 'result-info' }, [
+        nameEl,
+        ui.el('span', {
+          className: 'result-macros',
+          textContent: `${ui.formatMacroLine(food)}${ui.formatServing(food) ? `  per ${ui.formatServing(food)}` : ''}`,
+        }),
+      ]),
+      actions,
+    ]);
+  }
+
+  // A saved AI answer (someone looked these words up before). Opens the same review
+  // sheet a fresh lookup would — nothing is ever added without that look.
+  function buildCachedAiRow(answer, index) {
+    const item = answer.items[0];
+    const label = item.brand ? `${item.name} (${item.brand})` : item.name;
+    const nameEl = ui.el('span', { className: 'result-name' }, [label, ui.el('span', { className: 'my-food-badge', textContent: 'AI' })]);
+    const serving = ui.formatServing(item);
+    const plus = ui.el('button', { className: 'btn-icon' });
+    plus.appendChild(ui.svgIcon('i-plus', 16));
+    return ui.el('div', {
+      className: 'result-row',
+      onClick: () => {
+        const typed = searchInput.value.trim();
+        usage.track('search_pick', {
+          qLen: typed.length,
+          rank: state.savedMeals.length + state.localCount + index + 1,
+          source: 'ai-cache',
+          phase2: state.apiArrived,
+        });
+        showAiReview(answer.items, {
+          mode: 'text', mealType, query: answer.query, cached: true, cachedAt: answer.cachedAt,
+          onBack: () => openAddFoodModal(mealType, { resume: true, query: typed }),
+        });
+      },
+    }, [
+      ui.el('div', { className: 'result-info' }, [
+        nameEl,
+        ui.el('span', {
+          className: 'result-macros',
+          textContent: `${ui.formatMacroLine(item)}${serving ? `  per ${serving}` : ''} · saved answer`,
+        }),
+      ]),
+      plus,
+    ]);
+  }
+
+  // "Look it up with AI": a prominent card in the top slot when nothing matches every
+  // word you typed; otherwise a quiet row right under the strong matches.
+  function buildAiRow(prominent, hasLoose = false) {
     const go = () => startAiTextLookup(mealType, searchInput.value.trim());
     if (prominent) {
+      const sub = !state.settled ? 'Searches the web, fills every field for you'
+        : hasLoose ? 'Nothing here matches all your words'
+          : 'Not in the food database. Searches the web, fills every field';
       return ui.el('button', { className: 'ai-cta', type: 'button', onClick: go }, [
         ui.el('span', { className: 'ai-cta__title' }, ['Look it up with AI', ui.el('span', { className: 'my-food-badge', textContent: 'AI' })]),
-        ui.el('span', { className: 'ai-cta__sub', textContent: 'Searches the web, fills every field for you' }),
+        ui.el('span', { className: 'ai-cta__sub', textContent: sub }),
       ]);
     }
     return ui.el('button', { className: 'ai-link ai-link--row', type: 'button', onClick: go }, [
-      'Not finding it? ',
+      'Not it? ',
       ui.el('b', { textContent: 'Look it up with AI' }),
     ]);
   }
@@ -1457,9 +1552,10 @@ function openAddFoodModal(mealType, opts = {}) {
     // rank = 1-based position as displayed (saved meals are listed above single foods)
     usage.track('search_pick', {
       qLen: searchInput.value.trim().length,
-      rank: state.savedMeals.length + state.results.indexOf(food) + 1,
+      rank: state.savedMeals.length + state.shown.indexOf(food) + 1,
       source: state.origins.get(food) || food.source || 'unknown',
       phase2: state.apiArrived,
+      loose: state.looseSet.has(food),
     });
     showServingPicker(food, mealType, { via: 'search' });
   }
@@ -2175,6 +2271,75 @@ function showServingPicker(food, mealType, ctx = {}) {
   updatePreview();
   updateSodiumNote();
 
+  // ── Fill in missing nutrients with AI ──
+  // Database foods often lack sodium / fiber / sat fat (the "~" on Daily). One quiet
+  // line offers to look up only those fields for this serving. Filled values are
+  // marked (aiFilled) and anything the AI can't find stays unknown — never a fake 0.
+  const fillLine = ui.el('div', { className: 'ai-fill' });
+  const FILL_LABELS = { sodium: 'sodium', fiber: 'fiber', saturatedFat: 'sat fat', addedSugars: 'added sugar' };
+  const FILL_UNITS = { sodium: 'mg', fiber: 'g', saturatedFat: 'g', addedSugars: 'g' };
+  const listLabels = (keys) => {
+    const names = keys.map(k => FILL_LABELS[k]);
+    return names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  };
+  function renderFillLine() {
+    fillLine.innerHTML = '';
+    const missing = food.source === 'ai' ? [] : missingNutrients(food);
+    // Added sugar alone isn't worth a line (USDA generic foods almost never list it);
+    // it rides along when sodium / fiber / sat fat is also unknown.
+    if (!missing.some(k => k !== 'addedSugars') || !food.name) return;
+    const label = listLabels(missing);
+    fillLine.appendChild(ui.el('button', {
+      className: 'ai-link',
+      type: 'button',
+      onClick: () => runFill(missing),
+    }, [`${ui.capitalize(label)} unknown · `, ui.el('b', { textContent: 'Fill in with AI' })]));
+  }
+  async function runFill(missing) {
+    cancelAiLookup();
+    const ctrl = new AbortController();
+    aiAbort = ctrl;
+    fillLine.innerHTML = '';
+    fillLine.appendChild(ui.el('div', { className: 'ai-fill__done', textContent: `Looking up ${listLabels(missing)}…` }));
+    try {
+      const res = await fillMissingNutrients(food, missing, { signal: ctrl.signal });
+      if (ctrl.signal.aborted) return;
+      const found = missing.filter(k => res.values[k] != null);
+      fillLine.innerHTML = '';
+      if (!found.length) {
+        fillLine.appendChild(ui.el('div', { className: 'ai-fill__done', textContent: `AI couldn't find ${listLabels(missing)} for this one either. It stays unknown.` }));
+        return;
+      }
+      const filled = {};
+      found.forEach(k => { filled[k] = res.values[k]; });
+      food = { ...food, ...filled, aiFilled: [...new Set([...(food.aiFilled || []), ...found])], aiFillConfidence: res.confidence };
+      const parts = found.map(k => `${Math.round(res.values[k] * 10) / 10} ${FILL_UNITS[k]} ${FILL_LABELS[k]}`);
+      const still = missing.filter(k => res.values[k] == null);
+      const done = ui.el('div', { className: 'ai-fill__done' }, [
+        ui.el('span', { className: 'my-food-badge', textContent: 'AI' }),
+        document.createTextNode(`${parts.join(' · ')} per serving (${res.confidence} confidence)`),
+      ]);
+      if (still.length) done.appendChild(document.createTextNode(`. ${ui.capitalize(listLabels(still))} still unknown.`));
+      if (res.source) {
+        done.appendChild(document.createTextNode(' · '));
+        done.appendChild(ui.el('a', { className: 'ai-source', href: res.source.url, target: '_blank', rel: 'noopener', textContent: res.source.title }));
+      }
+      fillLine.appendChild(done);
+      updateSodiumNote(); // a now-known sodium can trip the salty flag
+    } catch (e) {
+      if (ctrl.signal.aborted || (e && e.code === 'cancelled')) return;
+      fillLine.innerHTML = '';
+      const msg = e instanceof AiLookupError ? e.message : "AI lookup didn't work this time.";
+      fillLine.appendChild(ui.el('div', { className: 'ai-fill__done', textContent: msg }));
+      if (!(e instanceof AiLookupError) || e.code === 'failed' || e.code === 'offline') {
+        fillLine.appendChild(ui.el('button', { className: 'ai-link', type: 'button', onClick: () => runFill(missing) }, [ui.el('b', { textContent: 'Try again' })]));
+      }
+    } finally {
+      if (aiAbort === ctrl) aiAbort = null;
+    }
+  }
+  renderFillLine();
+
   const label = food.brand ? `${food.name} (${food.brand})` : food.name;
   modalBody.appendChild(ui.el('div', { className: 'serving-picker' }, [
     ui.el('h3', { textContent: label }),
@@ -2185,16 +2350,18 @@ function showServingPicker(food, mealType, ctx = {}) {
     ]),
     preview,
     sodiumNote,
+    fillLine,
     ui.el('div', { className: 'serving-actions' }, [
       ui.el('button', {
         className: 'btn-secondary',
         textContent: 'Back',
-        onClick: () => openAddFoodModal(mealType, { resume: true }),
+        onClick: () => { cancelAiLookup(); openAddFoodModal(mealType, { resume: true }); },
       }),
       ui.el('button', {
         className: 'btn-primary',
         textContent: 'Add',
         onClick: () => {
+          cancelAiLookup();
           logFoodToDay(mealType, { ...food, servings }, ctx.via || 'search');
           fb.pushDay(currentDate, store.getDay(currentDate));
           render();
@@ -2428,24 +2595,25 @@ function showAiError(mealType, err, { query = '', onBack, retry } = {}) {
 
 // ── Text lookup ──
 
-async function startAiTextLookup(mealType, query) {
+// fresh: skip the shared saved answer and look it up again (overwrites the saved one).
+async function startAiTextLookup(mealType, query, { fresh = false } = {}) {
   cancelAiLookup();
   const ctrl = new AbortController();
   aiAbort = ctrl;
   const back = () => openAddFoodModal(mealType, { resume: true, query });
   showAiLoading(mealType, 'Searching the web…', back);
   try {
-    const items = await lookupFoodText(query, { signal: ctrl.signal });
+    const { items, cached, cachedAt } = await lookupFoodText(query, { signal: ctrl.signal, fresh });
     if (ctrl.signal.aborted) return;
     if (!items.length) {
       showAiError(mealType, new AiLookupError('empty', "Couldn't find reliable numbers for that. You can add it manually."), { query });
       return;
     }
-    showAiReview(items, { mode: 'text', mealType, query, onBack: back });
+    showAiReview(items, { mode: 'text', mealType, query, onBack: back, cached, cachedAt });
   } catch (e) {
     if (ctrl.signal.aborted || (e && e.code === 'cancelled')) return;
     showAiError(mealType, e instanceof AiLookupError ? e : new AiLookupError('failed', 'AI lookup failed. Try again, or add it manually.'),
-      { query, retry: () => startAiTextLookup(mealType, query) });
+      { query, retry: () => startAiTextLookup(mealType, query, { fresh }) });
   } finally {
     if (aiAbort === ctrl) aiAbort = null;
   }
@@ -2526,7 +2694,7 @@ async function startAiPhotoLookup(file, mealType, query, note) {
   const back = () => showAiPhotoNote(file, mealType, query, note);
   showAiLoading(mealType, 'Looking at your photo…', back);
   try {
-    const items = await lookupFoodPhoto(file, { hint: note, signal: ctrl.signal });
+    const { items } = await lookupFoodPhoto(file, { hint: note, signal: ctrl.signal });
     if (ctrl.signal.aborted) return;
     if (!items.length) {
       showAiError(mealType, new AiLookupError('empty', "Couldn't spot any food in that photo. Try a closer shot, or add a note."), { onBack: back });
@@ -2635,7 +2803,23 @@ function aiFoodFromItem(item, vals, servings) {
 const aiMacroText = (v, s) =>
   `${Math.round(v.calories * s)} cal · ${Math.round(v.protein * s)}p · ${Math.round(v.carbs * s)}c · ${Math.round(v.fat * s)}f`;
 
-function showAiReview(items, { mode, mealType, query, onBack }) {
+// "Saved answer from Nov 12 · Look it up again" — shown when the answer came from the
+// shared cache instead of a fresh AI call.
+function aiCachedLine(mealType, query, cachedAt) {
+  const when = cachedAt ? new Date(cachedAt) : null;
+  const date = when && !isNaN(when) ? when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
+  return ui.el('div', { className: 'ai-meta ai-cached' }, [
+    document.createTextNode(date ? `Saved answer from ${date} · ` : 'Saved answer · '),
+    ui.el('button', {
+      className: 'ai-link',
+      type: 'button',
+      textContent: 'Look it up again',
+      onClick: () => startAiTextLookup(mealType, query, { fresh: true }),
+    }),
+  ]);
+}
+
+function showAiReview(items, { mode, mealType, query, onBack, cached = false, cachedAt = null }) {
   const modalBody = openAiSheet(mealType, 'ai-review');
   const via = mode === 'photo' ? 'ai-photo' : 'ai-lookup';
   const mealLabel = ui.capitalize(mealType);
@@ -2680,6 +2864,7 @@ function showAiReview(items, { mode, mealType, query, onBack }) {
     const label = item.brand ? `${item.name} (${item.brand})` : item.name;
     wrap.appendChild(ui.el('h3', { className: 'ai-review__name' }, [label, aiPill()]));
     wrap.appendChild(aiMetaLine(item));
+    if (cached && mode === 'text' && query) wrap.appendChild(aiCachedLine(mealType, query, cachedAt));
     if (item.note) wrap.appendChild(ui.el('p', { className: 'ai-note', textContent: item.note }));
     wrap.appendChild(editor.el);
     wrap.appendChild(ui.el('div', { className: 'serving-input-row' }, [

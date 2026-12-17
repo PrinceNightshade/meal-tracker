@@ -304,3 +304,97 @@ describe('quota', () => {
     assert.deepEqual(t, { inputTokens: 115, outputTokens: 23, webSearches: 2 });
   });
 });
+
+describe('validateInput — cached / fresh / fill', () => {
+  test('cached mode takes a query and nothing else', () => {
+    assert.deepEqual(ai.validateInput({ mode: 'cached', query: ' pcc tikka ' }), { ok: true, value: { mode: 'cached', query: 'pcc tikka' } });
+    assert.equal(ai.validateInput({ mode: 'cached' }).ok, false);
+  });
+  test('text mode passes fresh only when exactly true', () => {
+    assert.equal(ai.validateInput({ mode: 'text', query: 'big mac', fresh: true }).value.fresh, true);
+    assert.equal(ai.validateInput({ mode: 'text', query: 'big mac', fresh: 'yes' }).value.fresh, undefined);
+  });
+  test('fill keeps known values, drops the missing ones and junk', () => {
+    const r = ai.validateInput({
+      mode: 'fill',
+      food: { name: '  Kirkland  rotisserie chicken ', brand: 'Kirkland', servingSize: 3, servingUnit: 'oz', calories: 140, protein: 19, sodium: 999, fiber: -2, evil: 'x' },
+      missing: ['sodium', 'fiber'],
+    });
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.value, {
+      mode: 'fill',
+      food: { name: 'Kirkland rotisserie chicken', brand: 'Kirkland', servingSize: 3, servingUnit: 'oz', calories: 140, protein: 19 },
+      missing: ['sodium', 'fiber'],
+    });
+  });
+  test('fill rejects unknown or empty missing lists and nameless foods', () => {
+    assert.equal(ai.validateInput({ mode: 'fill', food: { name: 'egg' }, missing: [] }).ok, false);
+    assert.equal(ai.validateInput({ mode: 'fill', food: { name: 'egg' }, missing: ['calories'] }).ok, false);
+    assert.equal(ai.validateInput({ mode: 'fill', food: { name: 'egg' }, missing: ['sodium', 'protein'] }).ok, false);
+    assert.equal(ai.validateInput({ mode: 'fill', food: {}, missing: ['sodium'] }).ok, false);
+  });
+  test('fill prompt names the food, serving, known values and only the missing fields', () => {
+    const v = ai.validateInput({ mode: 'fill', food: { name: 'Egg', servingSize: 1, servingUnit: 'large', calories: 72 }, missing: ['sodium'] }).value;
+    const msg = ai.buildUserMessage(v).content;
+    assert.match(msg, /Food: "Egg"/);
+    assert.match(msg, /Serving: 1 large/);
+    assert.match(msg, /calories 72/);
+    assert.match(msg, /Missing: sodium \(mg\)$/m);
+  });
+});
+
+describe('pickFillValues', () => {
+  const food = { name: 'Chili', calories: 300 };
+  test('takes only the missing fields, unknown stays null', () => {
+    const r = ai.pickFillValues([{ calories: 290, sodium: 812.4, fiber: null, protein: 99, confidence: 'medium', source: null }], food, ['sodium', 'fiber']);
+    assert.deepEqual(r.values, { sodium: 812, fiber: null });
+    assert.equal(r.confidence, 'medium');
+  });
+  test('scales to the food’s serving when the AI reported a different portion', () => {
+    const r = ai.pickFillValues([{ calories: 600, sodium: 1000, fiber: 8 }], food, ['sodium', 'fiber']);
+    assert.deepEqual(r.values, { sodium: 500, fiber: 4 });
+  });
+  test('no item → all null, low confidence', () => {
+    assert.deepEqual(ai.pickFillValues([], food, ['sodium']), { values: { sodium: null }, confidence: 'low', source: null });
+  });
+});
+
+describe('answer cache helpers', () => {
+  test('cacheKey normalizes case, accents, apostrophes and punctuation', () => {
+    assert.equal(ai.cacheKey("  Trader Joe's  Crème-Brûlée!! "), 'trader joes creme brulee');
+    assert.equal(ai.cacheKey('PCC Tikka Bowl'), ai.cacheKey('pcc   tikka-bowl'));
+  });
+  test('fillCacheKey separates foods, servings and field sets', () => {
+    const a = ai.fillCacheKey({ name: 'Egg', servingSize: 1, servingUnit: 'large' }, ['sodium']);
+    assert.notEqual(a, ai.fillCacheKey({ name: 'Egg', servingSize: 2, servingUnit: 'large' }, ['sodium']));
+    assert.notEqual(a, ai.fillCacheKey({ name: 'Egg', servingSize: 1, servingUnit: 'large' }, ['sodium', 'fiber']));
+  });
+  test('isCacheFresh honours the TTL', () => {
+    const now = Date.parse('2026-12-07T00:00:00Z');
+    assert.equal(ai.isCacheFresh({ createdAt: '2026-12-01T00:00:00Z' }, now), true);
+    assert.equal(ai.isCacheFresh({ createdAt: '2026-01-01T00:00:00Z' }, now), false);
+    assert.equal(ai.isCacheFresh(null, now), false);
+  });
+  test('buildCacheDoc stores the query and name keys for prefix search', () => {
+    const d = ai.buildCacheDoc('PCC tikka bowl', [{ name: 'Chicken Tikka Bowl', calories: 540 }], 'm', new Date('2026-12-07T00:00:00Z'));
+    assert.equal(d.q, 'pcc tikka bowl');
+    assert.equal(d.nameKey, 'chicken tikka bowl');
+    assert.equal(d.createdAt, '2026-12-07T00:00:00.000Z');
+  });
+  test('mergeCacheHits drops stale/empty docs, dedupes by name, caps the list', () => {
+    const now = Date.parse('2026-12-07T00:00:00Z');
+    const fresh = '2026-12-01T00:00:00Z';
+    const docs = [
+      { q: 'pcc tikka', query: 'pcc tikka', items: [{ name: 'Tikka Bowl' }], createdAt: fresh },
+      { q: 'tikka bowl', query: 'tikka bowl', items: [{ name: 'tikka bowl' }], createdAt: fresh },
+      { q: 'old', items: [{ name: 'Old' }], createdAt: '2025-01-01T00:00:00Z' },
+      { q: 'empty', items: [], createdAt: fresh },
+      { q: 'a', query: 'a', items: [{ name: 'A' }], createdAt: fresh },
+      { q: 'b', query: 'b', items: [{ name: 'B' }], createdAt: fresh },
+      { q: 'c', query: 'c', items: [{ name: 'C' }], createdAt: fresh },
+    ];
+    const out = ai.mergeCacheHits(docs, now);
+    assert.deepEqual(out.map(a => a.query), ['pcc tikka', 'a', 'b']);
+    assert.equal(out[0].cachedAt, fresh);
+  });
+});

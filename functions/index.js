@@ -14,7 +14,7 @@
 const { onRequest } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const { initializeApp } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
+const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 const Anthropic = require('@anthropic-ai/sdk');
 const ai = require('./lib/ai-lookup');
@@ -103,9 +103,18 @@ exports.syncWellness = onRequest(
 
 // ── aiFoodLookup ────────────────────────────────────────────────────────────
 //
-// POST { mode:'text', query } | { mode:'photo', image:<base64>, mediaType, hint? }
+// POST { mode:'text', query, fresh? } | { mode:'photo', image:<base64>, mediaType, hint? }
+//      | { mode:'cached', query }   → { answers:[{query, items, cachedAt}] }  (free, no AI call)
+//      | { mode:'fill', food, missing:[...] } → { values, confidence, source, cached }
 // Authorization: Bearer <Firebase ID token>
-//   → { items:[...], model }
+//   → { items:[...], model, cached, cachedAt }
+//
+// Shared answer cache: every successful text lookup is saved in aiCache/{key} (and
+// fill answers in aiFillCache/{key}), shared across accounts and holding only food
+// names + nutrients (never who asked). The same words again come back instantly and
+// don't count against the quota; `fresh` skips the read and overwrites the answer.
+// Photos are never cached. Only this function touches these collections (Admin SDK),
+// so the per-user Firestore security rules are unchanged.
 //
 // Calls Claude (Sonnet 5.5) with the web search server tool; the answer arrives
 // as a strict `report_nutrition` tool call that we only read, never execute.
@@ -130,6 +139,43 @@ async function recordUsage(uid, today, usage, refund) {
     const snap = await tx.get(ref);
     tx.set(ref, ai.addQuotaUsage(snap.exists ? snap.data() : undefined, today, usage, { refund }));
   });
+}
+
+const CACHE = 'aiCache';
+const FILL_CACHE = 'aiFillCache';
+
+async function readCache(collection, key) {
+  try {
+    const snap = await db.collection(collection).doc(ai.cacheDocId(key)).get();
+    const d = snap.exists ? snap.data() : null;
+    if (!ai.isCacheFresh(d)) return null;
+    snap.ref.update({ hits: FieldValue.increment(1), lastHitAt: new Date().toISOString() }).catch(() => {});
+    return d;
+  } catch (e) {
+    console.error('aiFoodLookup cache read failed', e && e.message);
+    return null;
+  }
+}
+
+async function writeCache(collection, key, doc) {
+  try {
+    await db.collection(collection).doc(ai.cacheDocId(key)).set(doc);
+  } catch (e) {
+    console.error('aiFoodLookup cache write failed', e && e.message);
+  }
+}
+
+/** Prefix search over saved answers, by typed words and by food name. */
+async function searchCache(query) {
+  const k = ai.cacheKey(query);
+  if (k.length < ai.MIN_CACHE_QUERY) return [];
+  const prefix = (field) => db.collection(CACHE)
+    .where(field, '>=', k).where(field, '<', k + '\uf8ff')
+    .limit(ai.CACHE_SEARCH_LIMIT * 2).get()
+    .then((snap) => snap.docs.map((d) => d.data()))
+    .catch((e) => { console.error('aiFoodLookup cache search failed', e && e.message); return []; });
+  const [byQuery, byName] = await Promise.all([prefix('q'), prefix('nameKey')]);
+  return ai.mergeCacheHits([...byQuery, ...byName]);
 }
 
 /** Run the lookup loop. Returns { items } or { error, status, message }. */
@@ -204,6 +250,30 @@ exports.aiFoodLookup = onRequest(
     // 2) Input.
     const v = ai.validateInput(req.body);
     if (!v.ok) return res.status(400).json({ error: 'bad_request', message: v.error });
+    const input = v.value;
+
+    // 2b) Shared cache — saved answers are free and skip the quota.
+    if (input.mode === 'cached') {
+      return res.json({ answers: await searchCache(input.query) });
+    }
+    let cacheKey = null;
+    let cacheCollection = null;
+    if (input.mode === 'text') {
+      cacheKey = ai.cacheKey(input.query);
+      cacheCollection = CACHE;
+    } else if (input.mode === 'fill') {
+      cacheKey = ai.fillCacheKey(input.food, input.missing);
+      cacheCollection = FILL_CACHE;
+    }
+    if (cacheKey && cacheKey.length >= 2 && !input.fresh) {
+      const hit = await readCache(cacheCollection, cacheKey);
+      if (hit && input.mode === 'text' && Array.isArray(hit.items) && hit.items.length) {
+        return res.json({ items: hit.items, model: hit.model || null, cached: true, cachedAt: hit.createdAt });
+      }
+      if (hit && input.mode === 'fill' && hit.values) {
+        return res.json({ values: hit.values, confidence: hit.confidence, source: hit.source || null, cached: true });
+      }
+    }
 
     // 3) Quota — reserve one lookup (refunded if the model call fails).
     const today = ai.quotaDate();
@@ -224,7 +294,7 @@ exports.aiFoodLookup = onRequest(
     let outcome;
     try {
       const client = new Anthropic({ apiKey: ANTHROPIC_API_KEY.value(), maxRetries: 1, timeout: 60 * 1000 });
-      outcome = await runLookup(client, v.value, usage);
+      outcome = await runLookup(client, input, usage);
     } catch (e) {
       // Log details server-side only; never return raw errors.
       console.error('aiFoodLookup model error', e && e.status, e && e.message);
@@ -239,6 +309,17 @@ exports.aiFoodLookup = onRequest(
     }
 
     if (failed) return res.status(outcome.status).json({ error: 'lookup_failed', message: outcome.message });
-    return res.json({ items: outcome.items, model: outcome.model });
+
+    if (input.mode === 'fill') {
+      const fill = ai.pickFillValues(outcome.items, input.food, input.missing);
+      if (input.missing.some((k) => fill.values[k] != null)) {
+        await writeCache(FILL_CACHE, cacheKey, { ...fill, createdAt: new Date().toISOString(), hits: 0 });
+      }
+      return res.json({ ...fill, cached: false });
+    }
+    if (input.mode === 'text' && outcome.items.length && cacheKey && cacheKey.length >= 2) {
+      await writeCache(CACHE, cacheKey, ai.buildCacheDoc(input.query, outcome.items, outcome.model));
+    }
+    return res.json({ items: outcome.items, model: outcome.model, cached: false });
   }
 );
