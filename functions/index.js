@@ -1,15 +1,9 @@
-// functions/index.js — nightly wellness sync endpoint
+// functions/index.js — Cloud Functions for meal-tracker.
 //
-// Apple Health → nightly iOS Shortcut → THIS endpoint → Firestore
-//   users/{uid}/wellness/{date} → the PWA reads it.
-//
-// The phone can't safely hold admin credentials, so this Cloud Function does
-// the privileged write. Auth is a shared secret (SYNC_SECRET) sent as a header;
-// the target user id is in the request body (single-user app — a leaked secret
-// could only write nuisance wellness data, never read anything). Writes MERGE,
-// so a steps-only push never wipes that day's sleep.
-//
-// Deploy + Shortcut setup: see functions/README.md.
+// aiFoodLookup: the AI food lookup (see below). The old syncWellness endpoint
+// (Apple Health → Shortcut → Firestore) was removed Dec 2026: wellness is
+// shelved, and its shared-secret auth let any holder write any user's data —
+// not safe once the app has public users. Recover it from git history.
 
 const { onRequest } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
@@ -22,84 +16,7 @@ const ai = require('./lib/ai-lookup');
 initializeApp();
 const db = getFirestore();
 
-const SYNC_SECRET = defineSecret('SYNC_SECRET');
 const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY');
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const num = (v) => (typeof v === 'number' && isFinite(v) ? v : undefined);
-
-exports.syncWellness = onRequest(
-  { secrets: [SYNC_SECRET], region: 'us-central1', maxInstances: 3 },
-  async (req, res) => {
-    if (req.method !== 'POST') {
-      return res.status(405).json({ error: 'POST only' });
-    }
-
-    // Shared-secret auth (header preferred; body fallback for convenience).
-    const provided = req.get('X-Sync-Secret') || (req.body && req.body.secret);
-    if (!provided || provided !== SYNC_SECRET.value()) {
-      return res.status(401).json({ error: 'unauthorized' });
-    }
-
-    const b = req.body || {};
-    const uid = typeof b.uid === 'string' ? b.uid.trim() : '';
-    if (!uid) return res.status(400).json({ error: 'uid required' });
-
-    // Normalize the date. iOS Shortcuts serializes a Date variable as a full
-    // ISO timestamp ("2026-09-06T03:00:00Z") even when it's displayed as a plain
-    // date, so accept either and keep just the calendar-date part. Fall back to
-    // parsing other date strings.
-    let date = typeof b.date === 'string' ? b.date.trim() : '';
-    const iso = date.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (iso) {
-      date = `${iso[1]}-${iso[2]}-${iso[3]}`;
-    } else if (date) {
-      const d = new Date(date);
-      if (!isNaN(d.getTime())) {
-        const p = (n) => String(n).padStart(2, '0');
-        date = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-      }
-    }
-    // No usable date from the client — default to yesterday (UTC). iOS Shortcuts'
-    // date-variable plumbing is finicky, and a nightly 3am-local run always means
-    // "yesterday," so the client can omit the date entirely and let the server
-    // stamp it. An explicit valid date is still honored.
-    if (!DATE_RE.test(date)) {
-      const p = (n) => String(n).padStart(2, '0');
-      const y = new Date(Date.now() - 86400000);
-      date = `${y.getUTCFullYear()}-${p(y.getUTCMonth() + 1)}-${p(y.getUTCDate())}`;
-    }
-
-    // Build a sanitized record. Every field except date is optional — the
-    // Shortcut may report only what Apple Health had for that day.
-    const rec = { date, source: b.source || 'applehealth', updatedAt: new Date().toISOString() };
-    for (const f of ['steps', 'activeMinutes', 'sleepMinutes', 'sleepScore', 'restingHR', 'bodyBattery']) {
-      const n = num(b[f]);
-      if (n !== undefined) rec[f] = n;
-    }
-    // Accept sleepHours as a convenience (Shortcuts often has hours).
-    if (rec.sleepMinutes === undefined && num(b.sleepHours) !== undefined) {
-      rec.sleepMinutes = Math.round(b.sleepHours * 60);
-    }
-    if (Array.isArray(b.workouts)) {
-      rec.workouts = b.workouts.slice(0, 20).map((w) => {
-        const o = { type: String((w && w.type) || 'workout').slice(0, 40) };
-        const d = num(w && w.durationMin); if (d !== undefined) o.durationMin = d;
-        const c = num(w && w.calories); if (c !== undefined) o.calories = c;
-        const dist = num(w && w.distanceKm); if (dist !== undefined) o.distanceKm = dist;
-        return o;
-      });
-    }
-
-    try {
-      await db.doc(`users/${uid}/wellness/${date}`).set(rec, { merge: true });
-      return res.json({ ok: true, date });
-    } catch (e) {
-      console.error('wellness write failed', e);
-      return res.status(500).json({ error: 'write failed' });
-    }
-  }
-);
 
 // ── aiFoodLookup ────────────────────────────────────────────────────────────
 //
@@ -118,13 +35,19 @@ exports.syncWellness = onRequest(
 //
 // Calls Claude (Sonnet 5.5) with the web search server tool; the answer arrives
 // as a strict `report_nutrition` tool call that we only read, never execute.
-// Per-user daily cap (users/{uid}/data/aiQuota) keeps cost bounded. Pure logic
+// Per-user daily cap (aiQuota/{uid}) keeps cost bounded. Pure logic
 // lives in lib/ai-lookup.js (unit-tested); this file is the I/O around it.
 
 const LOOKUP_DEADLINE_MS = 100 * 1000; // stay under the 120s function timeout
 
+// The quota lives in a top-level collection, NOT under users/{uid}: the
+// Firestore rules let a user write anything under their own users/{uid}, so a
+// quota stored there could be reset from the browser. No rule matches a
+// top-level collection, so only this function (Admin SDK) can touch it.
+const quotaRef = (uid) => db.collection('aiQuota').doc(uid);
+
 async function reserveLookup(uid, today) {
-  const ref = db.doc(`users/${uid}/data/aiQuota`);
+  const ref = quotaRef(uid);
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const { allowed, doc } = ai.reserveQuota(snap.exists ? snap.data() : undefined, today);
@@ -134,7 +57,7 @@ async function reserveLookup(uid, today) {
 }
 
 async function recordUsage(uid, today, usage, refund) {
-  const ref = db.doc(`users/${uid}/data/aiQuota`);
+  const ref = quotaRef(uid);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     tx.set(ref, ai.addQuotaUsage(snap.exists ? snap.data() : undefined, today, usage, { refund }));
