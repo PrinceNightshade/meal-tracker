@@ -516,7 +516,7 @@ export function renderOpportunityCard(opportunity) {
 
 // ── Meal Section ──
 
-export function renderMealSection(mealType, foods, { onAdd, onRemove, onToggleFav, onFoodClick, onSaveMeal }, favorites = [], { showCaffeine = false } = {}) {
+export function renderMealSection(mealType, foods, { onAdd, onRemove, onToggleFav, onFoodClick, onSaveMeal }, favorites = [], { showCaffeine = false, gdm = null } = {}) {
   const mealIconMap = {
     breakfast: 'i-meal-breakfast',
     lunch:     'i-meal-lunch',
@@ -610,6 +610,7 @@ export function renderMealSection(mealType, foods, { onAdd, onRemove, onToggleFa
     mealIconEl,
     el('div', { className: 'meal-title-block' }, [
       el('div', { className: 'meal-title', textContent: capitalize(mealType) }),
+      ...(gdm ? [renderMealGdmLine(foods, gdm)] : []),
     ]),
     calsEl,
     addBtn,
@@ -637,6 +638,29 @@ export function renderMealSection(mealType, foods, { onAdd, onRemove, onToggleFa
   }
 
   return section;
+}
+
+// GDM mode: "28 / 30g carbs" against the meal's budget, plus the reading taken
+// after it ("152 after" — warn colour when at/over target). gdm = { budget,
+// reading: { value, high } | null, onReading }.
+function renderMealGdmLine(foods, { budget, reading, onReading }) {
+  const carbs = Math.round(foods.reduce((s, f) => s + (f.carbs || 0) * (f.servings || 1), 0));
+  const over = budget > 0 && carbs > budget;
+  const line = el('div', { className: 'meal-gdm', 'data-usage-el': 'meal-carb-budget' }, [
+    el('span', { className: `meal-gdm__carbs${over ? ' is-over' : ''}` }, [
+      el('b', { textContent: String(carbs) }),
+      document.createTextNode(budget > 0 ? ` / ${budget}g carbs` : 'g carbs'),
+    ]),
+  ]);
+  if (reading) {
+    line.appendChild(el('button', {
+      className: `meal-gdm__reading${reading.high ? ' is-high' : ''}`,
+      type: 'button',
+      title: 'Blood sugar after this meal',
+      onClick: (e) => { e.stopPropagation(); onReading?.(reading); },
+    }, [el('b', { textContent: String(reading.value) }), document.createTextNode(' after')]));
+  }
+  return line;
 }
 
 // ── Weight Chart (simple SVG) ──

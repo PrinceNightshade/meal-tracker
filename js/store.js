@@ -11,6 +11,7 @@ const KEYS = {
   profile: 'mt_profile',
   hiddenRecents: 'mt_hidden_recents',
   dirty: 'mt_dirty',
+  glucose: 'mt_glucose',
 };
 
 export const DEFAULT_GOALS = {
@@ -29,6 +30,17 @@ export const DEFAULT_GOALS = {
   nursing: false,
   waterGoal: 12,
   caffeineGoal: 300,
+  // GDM mode (gestational diabetes; account-level, syncs with goals). Mutually
+  // exclusive with nursing. Targets are her care team's — defaults are common
+  // starting points, all editable. Per-meal carb budgets show on meal cards.
+  gdm: false,
+  glucoseFasting: 95,     // mg/dL, fasting target (in range = strictly under)
+  glucosePostMeal: 140,   // mg/dL, after-meal target (140 pairs with a 1-hour test)
+  postMealWindow: 1,      // hours after eating she tests: 1 or 2
+  carbsBreakfast: 30,
+  carbsLunch: 30,
+  carbsDinner: 30,
+  carbsSnack: 15,
   usageEnabled: false, // opt-in "Record how I use the app" (see usage.js) — account-level, syncs with goals
 };
 
@@ -698,6 +710,72 @@ export function getWeightProjection() {
     lbsPerWeek: +(dailyChange * 7).toFixed(1),
     windowDays,
   };
+}
+
+// ── Blood sugar (GDM mode) ──
+// One flat array of readings { id, value (mg/dL), type, ts, note }, oldest first.
+// Same shape and Firestore doc (data/glucose) as the retired gdm-tracker fork,
+// so readings logged there come back here. The learning logic is in glucose.js.
+
+const READING_TYPES = ['fasting', 'breakfast', 'lunch', 'dinner', 'snack'];
+const MEAL_CARB_KEYS = { breakfast: 'carbsBreakfast', lunch: 'carbsLunch', dinner: 'carbsDinner', snacks: 'carbsSnack' };
+
+export function getGlucoseTargets() {
+  const g = getGoals();
+  return {
+    fasting: g.glucoseFasting > 0 ? g.glucoseFasting : DEFAULT_GOALS.glucoseFasting,
+    postMeal: g.glucosePostMeal > 0 ? g.glucosePostMeal : DEFAULT_GOALS.glucosePostMeal,
+    window: g.postMealWindow === 2 ? 2 : 1,
+  };
+}
+
+export function getMealCarbTarget(mealType) {
+  const g = getGoals();
+  const key = MEAL_CARB_KEYS[mealType];
+  const v = key ? (g[key] ?? DEFAULT_GOALS[key]) : null;
+  return v > 0 ? v : null;
+}
+
+export function getGlucoseReadings() {
+  const arr = read(KEYS.glucose);
+  return Array.isArray(arr) ? arr : [];
+}
+
+function saveAllGlucose(arr) {
+  arr.sort((a, b) => a.ts - b.ts);
+  write(KEYS.glucose, arr);
+}
+
+export function addGlucoseReading({ value, type, ts, note }) {
+  const arr = getGlucoseReadings();
+  const reading = {
+    id: crypto.randomUUID(),
+    value: Math.round(parseFloat(value)),
+    type: READING_TYPES.includes(type) ? type : 'fasting',
+    ts: ts || Date.now(),
+    note: note || '',
+  };
+  arr.push(reading);
+  saveAllGlucose(arr);
+  return reading;
+}
+
+export function removeGlucoseReading(id) {
+  saveAllGlucose(getGlucoseReadings().filter(r => r.id !== id));
+}
+
+// Replace all readings with the cloud copy (handles deletions).
+export function replaceGlucoseReadings(items) {
+  saveAllGlucose((items || [])
+    .filter(r => r && r.id && typeof r.value === 'number' && r.ts)
+    .map(r => ({ ...r, type: READING_TYPES.includes(r.type) ? r.type : 'fasting' })));
+}
+
+export function getGlucoseForDate(dateStr) {
+  return getGlucoseReadings().filter(r => {
+    const d = new Date(r.ts);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` === dateStr;
+  });
 }
 
 // ── History Search ──

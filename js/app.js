@@ -4,6 +4,8 @@ import { searchCommonFoods, searchFoodsFromAPI, lookupBarcode, debounce, getComm
 import * as ui from './ui.js';
 import * as fb from './firebase.js';
 import * as opp from './opportunity.js';
+import * as glu from './glucose.js';
+import * as gdmUi from './gdm-ui.js';
 import { initSW } from './sw-manager.js';
 import * as usage from './usage.js';
 import { initGestures } from './gestures.js';
@@ -328,6 +330,16 @@ function renderDaily() {
   };
   container.appendChild(ui.renderDailySummary(totals, goals, { water: day.water || 0, onAddWater: addWater }));
 
+  // GDM mode: today's readings + "+ Reading" right under the hero.
+  const gdm = !nursing && !!goals.gdm;
+  const gdmCtx = gdm ? gdmState() : null;
+  if (gdm) {
+    container.appendChild(gdmUi.renderGlucoseStrip(store.getGlucoseForDate(currentDate), gdmCtx.targets, {
+      onAdd: () => openReadingSheet(),
+      onOpen: (r) => openReadingSheet(r),
+    }));
+  }
+
   if (nursing) {
     const logged = Object.values(day.meals || {}).some(arr => arr && arr.length > 0);
     const note = ui.getFloorNote(totals, goals, { isToday: currentDate === ui.todayStr(), hour: new Date().getHours(), logged });
@@ -365,7 +377,16 @@ function renderDaily() {
       const commonFood = getCommonFood(food.name);
       return commonFood ? { ...commonFood, ...food } : food;
     });
-    container.appendChild(ui.renderMealSection(mealType, enrichedFoods, mealCallbacks, favorites, { showCaffeine: nursing }));
+    let gdmMeal = null;
+    if (gdm) {
+      const pair = gdmCtx.pairs.find(p => p.date === currentDate && p.mealType === mealType);
+      gdmMeal = {
+        budget: store.getMealCarbTarget(mealType),
+        reading: pair ? { value: pair.reading.value, high: pair.high, raw: pair.reading } : null,
+        onReading: (r) => openReadingSheet(r.raw),
+      };
+    }
+    container.appendChild(ui.renderMealSection(mealType, enrichedFoods, mealCallbacks, favorites, { showCaffeine: nursing, gdm: gdmMeal }));
   }
 
   // Quiet row under the meals: water chip | scan. (Log is the persistent button by the nav.)
@@ -397,6 +418,268 @@ function renderDaily() {
 
   const actionRow = ui.el('div', { className: 'action-row', 'data-usage-section': 'action-row' }, [waterChip, scanBtn]);
   container.appendChild(actionRow);
+}
+
+// ── GDM: blood sugar readings ──
+
+// Every after-meal reading paired with its meal, and what each food has taught
+// so far. Recomputed per render (a few hundred readings at most).
+function gdmState() {
+  const targets = store.getGlucoseTargets();
+  const pairs = glu.pairAll(store.getGlucoseReadings(), store.getDay, targets);
+  return { targets, pairs, learned: glu.learnFoods(pairs) };
+}
+
+function isGdmMode(goals = store.getGoals()) {
+  return !!goals.gdm && !goals.nursing;
+}
+
+// Trends lead for GDM: the food that most reliably runs high (with her own
+// swap), else the one that most reliably keeps her in range. Null until a food
+// has enough paired meals — the regular weekly opportunity shows instead.
+function gdmOpportunity({ learned, targets }) {
+  const groups = glu.groupLearned(learned);
+  const mealWord = (m) => (m === 'snacks' ? 'snack' : m);
+  const top = groups.high[0];
+  if (top) {
+    const swap = glu.findSwap(top, top.mainMeal, learned);
+    return {
+      tone: 'warn',
+      eyebrow: `BIGGEST SPIKE \u00B7 AFTER ${mealWord(top.mainMeal).toUpperCase()}`,
+      headline: `${top.name} runs high for you`,
+      sub: `Over ${targets.postMeal} after ${top.high} of ${top.n} meals (avg ${top.avg}).`
+        + (swap ? ` ${swap.name} kept you in range ${swap.inRange} of ${swap.n} (avg ${swap.avg}).` : ''),
+      series: null,
+    };
+  }
+  const best = groups.good[0];
+  if (best) {
+    return {
+      tone: 'good',
+      eyebrow: `WORKS FOR YOU \u00B7 ${mealWord(best.mainMeal).toUpperCase()}`,
+      headline: `${best.name} keeps you in range`,
+      sub: `Under ${targets.postMeal} after ${best.inRange} of ${best.n} meals (avg ${best.avg}).`,
+      series: null,
+    };
+  }
+  return null;
+}
+
+// ── Care-team report ──
+// A printable page (Print \u2192 Save as PDF on iPhone) plus a CSV, over the last
+// 7 / 14 / 28 days. Foods are named so a dietitian can see what was eaten.
+function buildReportData(days) {
+  const targets = store.getGlucoseTargets();
+  const all = store.getGlucoseReadings();
+  const since = Date.now() - days * 864e5;
+  const recent = glu.readingsSince(all, since);
+  const pairs = glu.pairAll(all, store.getDay, targets);
+  const learned = glu.learnFoods(pairs);
+  const patterns = [...glu.groupLearned(learned).high, ...glu.groupLearned(learned).good].map(r => ({
+    name: r.name, meal: r.mainMeal === 'snacks' ? 'snack' : r.mainMeal, n: r.n, high: r.high, avg: r.avg, verdict: r.verdict,
+  }));
+  const pairByReading = new Map(pairs.map(p => [p.reading.id, p]));
+  const rows = [];
+  const csv = [];
+  const today = ui.todayStr();
+  for (let i = days - 1; i >= 0; i--) {
+    const date = ui.shiftDate(today, -i);
+    const dayReadings = recent.filter(r => glu.dateKeyForTs(r.ts) === date);
+    const day = store.getDay(date);
+    const label = gdmUi.fmtDateKey(date);
+    for (const r of dayReadings.filter(x => x.type === 'fasting')) {
+      const high = !glu.isInRange(r, targets);
+      rows.push({ date: label, when: `Fasting \u00B7 ${gdmUi.fmtTime(r.ts)}`, foods: '', carbs: '', reading: `${r.value}${high ? ' \u25B2' : ''}`, high, fasting: true });
+      csv.push([date, 'fasting', gdmUi.fmtTime(r.ts), '', '', r.value, '', high ? 'yes' : 'no']);
+    }
+    for (const mealType of ['breakfast', 'lunch', 'dinner', 'snacks']) {
+      const foods = (day.meals && day.meals[mealType]) || [];
+      const reading = dayReadings.find(r => { const p = pairByReading.get(r.id); return p && p.mealType === mealType; })
+        || dayReadings.find(r => glu.mealTypeForReading(r.type) === mealType);
+      if (!foods.length && !reading) continue;
+      const pair = reading ? pairByReading.get(reading.id) : null;
+      const eaten = glu.mealTime(foods);
+      const carbs = Math.round(foods.reduce((s, f) => s + (f.carbs || 0) * (f.servings || 1), 0));
+      const names = foods.map(f => (f.servings && f.servings !== 1 ? `${f.name} \u00D7${f.servings}` : f.name)).join(', ');
+      const high = reading ? !glu.isInRange(reading, targets) : false;
+      const after = pair && pair.minutesAfter != null ? ` \u00B7 ${pair.minutesAfter} m` : '';
+      rows.push({
+        date: label,
+        when: `${ui.capitalize(mealType === 'snacks' ? 'snack' : mealType)}${eaten ? ` \u00B7 ${gdmUi.fmtTime(eaten)}` : ''}`,
+        foods: names || '\u2014',
+        carbs: foods.length ? `${carbs} g` : '',
+        reading: reading ? `${reading.value}${high ? ' \u25B2' : ''}${after}` : '\u2014',
+        high,
+      });
+      csv.push([date, mealType, eaten ? gdmUi.fmtTime(eaten) : '', names, foods.length ? carbs : '', reading ? reading.value : '', pair?.minutesAfter ?? '', reading ? (high ? 'yes' : 'no') : '']);
+    }
+  }
+  const user = fb.getCurrentUser();
+  return {
+    name: user && user.displayName ? user.displayName : '',
+    from: gdmUi.fmtDateKey(ui.shiftDate(today, -(days - 1))),
+    to: gdmUi.fmtDateKey(today),
+    targets,
+    summary: glu.summarize(recent, targets),
+    patterns,
+    rows,
+    csv,
+  };
+}
+
+function openCareReport(days = 14) {
+  closeModal();
+  document.querySelector('.care-report')?.remove();
+  usage.track('glucose_export', { days });
+  const data = buildReportData(days);
+  const close = () => { overlay.remove(); document.body.classList.remove('report-open'); };
+  const rangeBtns = [7, 14, 28].map(d => ui.el('button', {
+    className: `toggle-btn${d === days ? ' active' : ''}`, type: 'button', textContent: `${d} days`,
+    onClick: () => openCareReport(d),
+  }));
+  const downloadCsv = async () => {
+    const name = `blood-sugar-${ui.todayStr()}.csv`;
+    const blob = new Blob([gdmUi.reportCsv(data)], { type: 'text/csv' });
+    const file = typeof File === 'function' ? new File([blob], name, { type: 'text/csv' }) : null;
+    try {
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Blood sugar & meals' });
+        return;
+      }
+    } catch (e) { if (e && e.name === 'AbortError') return; }
+    const url = URL.createObjectURL(blob);
+    const a = ui.el('a', { href: url, download: name });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const overlay = ui.el('div', { className: 'care-report', 'data-usage-section': 'care-report' }, [
+    ui.el('div', { className: 'care-report__bar' }, [
+      ui.el('button', { className: 'btn-secondary', type: 'button', textContent: 'Close', onClick: close }),
+      ui.el('div', { className: 'toggle-group' }, rangeBtns),
+      ui.el('div', { className: 'care-report__actions' }, [
+        ui.el('button', { className: 'btn-secondary', type: 'button', textContent: 'CSV', onClick: downloadCsv }),
+        ui.el('button', { className: 'btn-primary', type: 'button', textContent: 'Print / PDF', onClick: () => window.print() }),
+      ]),
+    ]),
+    gdmUi.renderReport(data),
+  ]);
+  document.body.appendChild(overlay);
+  document.body.classList.add('report-open');
+}
+
+// Add (no argument) or edit a reading. Shows the target verdict and the meal it
+// will count toward as she types, so the pairing is never a black box.
+function openReadingSheet(existing = null) {
+  const modal = ui.$('#modal');
+  const modalBody = ui.$('#modal-body');
+  modalBody.innerHTML = '';
+  setModalSurface('glucose-reading');
+  const targets = store.getGlucoseTargets();
+  const date = existing ? glu.dateKeyForTs(existing.ts) : currentDate;
+  const isToday = date === ui.todayStr();
+  const start = existing ? new Date(existing.ts) : new Date();
+  let type = existing ? existing.type : (isToday ? glu.suggestType() : 'fasting');
+  const hhmm = `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`;
+
+  const valueInput = ui.el('input', {
+    type: 'number', className: 'bs-value', inputmode: 'numeric', min: '20', max: '600',
+    placeholder: '\u2014', 'aria-label': 'Blood sugar (mg/dL)',
+    onInput: () => refresh(),
+  });
+  if (existing) valueInput.value = String(existing.value);
+  const timeInput = ui.el('input', { type: 'time', className: 'input-search bs-time', 'aria-label': 'Time of reading', onInput: () => refresh() });
+  timeInput.value = hhmm;
+  const typeRow = ui.el('div', { className: 'bs-types' });
+  const targetSlot = ui.el('div');
+  const pairSlot = ui.el('div');
+  const saveBtn = ui.el('button', { className: 'btn-primary', type: 'button', textContent: existing ? 'Save' : 'Add reading', onClick: () => save() });
+
+  const tsNow = () => {
+    const [h, m] = (timeInput.value || hhmm).split(':').map(Number);
+    const [y, mo, d] = date.split('-').map(Number);
+    return new Date(y, mo - 1, d, h, m).getTime();
+  };
+  const value = () => {
+    const v = Math.round(parseFloat(valueInput.value));
+    return v >= 20 && v <= 600 ? v : null;
+  };
+
+  function save({ quiet = false } = {}) {
+    const v = value();
+    if (!v) { valueInput.focus(); return false; }
+    if (existing) store.removeGlucoseReading(existing.id);
+    existing = store.addGlucoseReading({ value: v, type, ts: tsNow(), note: existing?.note || '' });
+    fb.pushGlucose(store.getGlucoseReadings());
+    usage.track('glucose_add', { type });
+    if (!quiet) {
+      closeModal();
+      render();
+      showToast(glu.isInRange(existing, targets) ? `${v} \u2014 in range` : `${v} saved`);
+    }
+    return true;
+  }
+
+  function renderTypes() {
+    typeRow.innerHTML = '';
+    for (const t of glu.GLUCOSE_TYPES) {
+      typeRow.appendChild(ui.el('button', {
+        className: `toggle-btn${t === type ? ' active' : ''}`, type: 'button',
+        textContent: glu.typeLabel(t),
+        onClick: () => { type = t; renderTypes(); refresh(); },
+      }));
+    }
+  }
+
+  function refresh() {
+    const v = value();
+    targetSlot.replaceChildren(gdmUi.targetLine(v, type, targets));
+    const mealType = glu.mealTypeForReading(type);
+    const mealFoods = mealType ? (store.getDay(date).meals[mealType] || []) : [];
+    const candidate = { type, value: v || 0, ts: tsNow() };
+    const pair = mealType ? glu.pairReading(candidate, store.getDay, targets) : null;
+    pairSlot.replaceChildren(gdmUi.pairedMealCard({
+      type, pair, mealType, mealFoods, readingTs: candidate.ts,
+      // Keep the reading, then log the meal it follows.
+      onSearch: () => { if (save({ quiet: true })) { render(); openAddFoodModal(mealType, { from: 'glucose-reading' }); } },
+      onPhoto: () => { if (save({ quiet: true })) { render(); pickAiPhoto(mealType, ''); } },
+    }));
+  }
+
+  const actions = [ui.el('button', { className: 'btn-secondary', type: 'button', textContent: 'Cancel', onClick: closeModal })];
+  if (existing) {
+    actions.unshift(ui.el('button', {
+      className: 'btn-secondary bs-delete', type: 'button', textContent: 'Delete',
+      onClick: () => {
+        store.removeGlucoseReading(existing.id);
+        fb.pushGlucose(store.getGlucoseReadings());
+        closeModal();
+        render();
+        showToast('Reading deleted');
+      },
+    }));
+  }
+  actions.push(saveBtn);
+
+  modalBody.appendChild(ui.el('h2', { textContent: existing ? 'Blood sugar reading' : 'Add blood sugar' }));
+  modalBody.appendChild(ui.el('div', { className: 'bs-sheet', 'data-usage-section': 'glucose-reading' }, [
+    ui.el('div', { className: 'bs-value-row' }, [valueInput, ui.el('span', { className: 'bs-unit', textContent: 'mg/dL' })]),
+    targetSlot,
+    typeRow,
+    ui.el('div', { className: 'bs-time-row' }, [
+      ui.el('label', { textContent: isToday ? 'Time' : `Time \u00B7 ${gdmUi.fmtDateKey(date)}` }),
+      timeInput,
+    ]),
+    pairSlot,
+    ui.el('div', { className: 'serving-actions' }, actions),
+  ]));
+  renderTypes();
+  refresh();
+  modal.classList.add('open');
+  ui.$('#modal-close').onclick = closeModal;
+  modal.onclick = (e) => { if (e.target === modal) closeModal(); };
+  if (!existing) setTimeout(() => valueInput.focus(), 50);
 }
 
 // ── Goals View ──
@@ -479,49 +762,59 @@ function renderGoals() {
     })
   );
 
-  // ── Nursing mode (account-level, syncs with goals) ──
-  // Turning it on re-reads `calories` as a floor and sets starting targets;
-  // the numbers it replaced are kept so turning it off puts them back.
+  // ── Mode: Standard · GDM · Nursing (account-level, syncs with goals) ──
+  // Nursing re-reads `calories` as a floor and sets starting targets; the numbers
+  // it replaced are kept so leaving it puts them back. GDM (gestational diabetes)
+  // adds blood sugar readings, per-meal carb budgets and the food learning.
+  // Both hide weight-loss framing. Only one can be on.
   const nursingOn = !!goals.nursing;
-  const setNursing = (on) => {
+  const gdmOn = !nursingOn && !!goals.gdm;
+  const modeNow = nursingOn ? 'nursing' : gdmOn ? 'gdm' : 'standard';
+  const setMode = (mode) => {
     const current = store.getGoals();
-    if (!!current.nursing === on) return;
-    let updated;
-    if (on) {
-      const est = store.estimateTDEE();
-      updated = {
-        ...current,
-        nursing: true,
-        preNursing: { calories: current.calories, protein: current.protein },
-        waterGoal: current.waterGoal > 0 ? current.waterGoal : store.DEFAULT_GOALS.waterGoal,
-        caffeineGoal: current.caffeineGoal > 0 ? current.caffeineGoal : store.DEFAULT_GOALS.caffeineGoal,
-        calories: est ? est.tdee + store.NURSING_EXTRA_KCAL : (current.calories || 2000) + store.NURSING_EXTRA_KCAL,
-        protein: current.protein === store.DEFAULT_GOALS.protein ? store.NURSING_DEFAULT_PROTEIN : current.protein,
-      };
-    } else {
-      const { preNursing, ...rest } = current;
+    const was = current.nursing ? 'nursing' : current.gdm ? 'gdm' : 'standard';
+    if (was === mode) return;
+    let updated = { ...current };
+    if (was === 'nursing') {
+      const { preNursing, ...rest } = updated;
       updated = { ...rest, nursing: false, ...(preNursing || {}) };
     }
+    if (mode === 'nursing') {
+      const est = store.estimateTDEE();
+      updated = {
+        ...updated,
+        nursing: true,
+        preNursing: { calories: updated.calories, protein: updated.protein },
+        waterGoal: updated.waterGoal > 0 ? updated.waterGoal : store.DEFAULT_GOALS.waterGoal,
+        caffeineGoal: updated.caffeineGoal > 0 ? updated.caffeineGoal : store.DEFAULT_GOALS.caffeineGoal,
+        calories: est ? est.tdee + store.NURSING_EXTRA_KCAL : (updated.calories || 2000) + store.NURSING_EXTRA_KCAL,
+        protein: updated.protein === store.DEFAULT_GOALS.protein ? store.NURSING_DEFAULT_PROTEIN : updated.protein,
+      };
+    }
+    updated.gdm = mode === 'gdm';
     store.saveGoals(updated);
     fb.pushGoals(updated);
-    usage.track('goals_change', { field: 'nursing' });
+    usage.track('goals_change', { field: 'mode' });
     renderGoals();
-    showToast(on ? `Nursing mode on \u2014 calorie floor ${updated.calories}` : 'Nursing mode off');
+    showToast(mode === 'nursing' ? `Nursing mode on \u2014 calorie floor ${updated.calories}`
+      : mode === 'gdm' ? 'GDM mode on \u2014 log blood sugar from Daily'
+      : 'Standard mode');
+  };
+  const modeHints = {
+    standard: 'Nursing or managing gestational diabetes? Switch modes to re-read the app for it.',
+    gdm: 'Blood sugar readings, per-meal carb budgets, and which of your foods keep you in range. Weight-loss goals are hidden. Use the targets your care team gave you.',
+    nursing: 'Calories are a floor to reach, not a limit. Water and caffeine are tracked; weight-loss goals are hidden.',
   };
   container.appendChild(ui.el('div', { className: 'usage-setting nursing-setting', 'data-usage-section': 'goals-nursing' }, [
     ui.el('div', { className: 'goal-row' }, [
-      ui.el('label', { textContent: 'Nursing' }),
+      ui.el('label', { textContent: 'Mode' }),
       ui.el('div', { className: 'toggle-group usage-toggle' }, [
-        ui.el('button', { className: `toggle-btn ${nursingOn ? '' : 'active'}`, type: 'button', textContent: 'Off', onClick: () => setNursing(false) }),
-        ui.el('button', { className: `toggle-btn ${nursingOn ? 'active' : ''}`, type: 'button', textContent: 'On', onClick: () => setNursing(true) }),
-      ]),
+        ['standard', 'Standard'], ['gdm', 'GDM'], ['nursing', 'Nursing'],
+      ].map(([m, label]) => ui.el('button', {
+        className: `toggle-btn ${modeNow === m ? 'active' : ''}`, type: 'button', textContent: label, onClick: () => setMode(m),
+      }))),
     ]),
-    ui.el('p', {
-      className: 'usage-setting__hint',
-      textContent: nursingOn
-        ? 'Calories are a floor to reach, not a limit. Water and caffeine are tracked; weight-loss goals are hidden.'
-        : 'For breastfeeding: calories become a floor, not a limit, with water and caffeine tracked.',
-    }),
+    ui.el('p', { className: 'usage-setting__hint', textContent: modeHints[modeNow] }),
   ]));
 
   const currentWeight = store.getWeight(ui.todayStr());
@@ -790,8 +1083,50 @@ function renderGoals() {
     ]),
   ]);
 
-  // Nursing mode hides the weight goal (and with it the projection on Trends).
-  if (!nursingOn) container.appendChild(ui.collapsible('Weight Goal', weightSummary, weightContent, { startOpen: !goals.weightGoal, usageSection: 'goals-weight' }));
+  // ── Blood sugar & carbs (GDM mode) ──
+  if (gdmOn) {
+    const t = store.getGlucoseTargets();
+    const numRow = (label, key, value) => ui.el('div', { className: 'goal-row' }, [
+      ui.el('label', { textContent: label }),
+      ui.el('input', { type: 'number', className: 'input-goal', value: String(value), dataset: { key }, onBlur: (e) => saveNutritionGoals(e.target) }),
+    ]);
+    const setWindow = (hrs, btn) => {
+      const cur = store.getGoals();
+      if ((cur.postMealWindow === 2 ? 2 : 1) === hrs) return;
+      const updated = { ...cur, postMealWindow: hrs };
+      // The common targets differ by test time: <140 at 1 hour, <120 at 2 hours.
+      const post = cur.glucosePostMeal || 140;
+      if (hrs === 2 && post === 140) updated.glucosePostMeal = 120;
+      if (hrs === 1 && post === 120) updated.glucosePostMeal = 140;
+      store.saveGoals(updated);
+      fb.pushGoals(updated);
+      usage.track('goals_change', { field: 'postMealWindow' });
+      flashSaved(btn);
+      renderGoals();
+    };
+    const gdmContent = ui.el('div', { className: 'collapsible-content' }, [
+      ui.el('div', { className: 'goal-row' }, [
+        ui.el('label', { textContent: 'Test after meals' }),
+        ui.el('div', { className: 'toggle-group' }, [
+          ui.el('button', { className: `toggle-btn ${t.window === 1 ? 'active' : ''}`, type: 'button', textContent: '1 hour', onClick: (e) => setWindow(1, e.target) }),
+          ui.el('button', { className: `toggle-btn ${t.window === 2 ? 'active' : ''}`, type: 'button', textContent: '2 hours', onClick: (e) => setWindow(2, e.target) }),
+        ]),
+      ]),
+      numRow('Fasting target (under, mg/dL)', 'glucoseFasting', t.fasting),
+      numRow(`After-meal target (under, mg/dL)`, 'glucosePostMeal', t.postMeal),
+      ui.el('div', { className: 'goal-divider' }),
+      numRow('Breakfast carbs (g)', 'carbsBreakfast', store.getMealCarbTarget('breakfast') ?? ''),
+      numRow('Lunch carbs (g)', 'carbsLunch', store.getMealCarbTarget('lunch') ?? ''),
+      numRow('Dinner carbs (g)', 'carbsDinner', store.getMealCarbTarget('dinner') ?? ''),
+      numRow('Snack carbs (g)', 'carbsSnack', store.getMealCarbTarget('snacks') ?? ''),
+      ui.el('p', { className: 'usage-setting__hint', textContent: 'Common starting points. Use the numbers your OB or diabetes educator gave you.' }),
+    ]);
+    const gdmSummary = `Fasting <${t.fasting} · after meals <${t.postMeal} · ${t.window} hr`;
+    container.appendChild(ui.collapsible('Blood Sugar & Carbs', gdmSummary, gdmContent, { startOpen: true, usageSection: 'goals-gdm' }));
+  }
+
+  // Nursing and GDM modes hide the weight goal (and with it the projection on Trends).
+  if (!nursingOn && !gdmOn) container.appendChild(ui.collapsible('Weight Goal', weightSummary, weightContent, { startOpen: !goals.weightGoal, usageSection: 'goals-weight' }));
 
   // ── Usage recording (opt-in, account-level) ──
   // Autosaves on change like the rest of Goals. The flag lives on the synced goals
@@ -849,13 +1184,17 @@ function renderTrends() {
   container.setAttribute('data-usage-surface', 'trends');
   const today = ui.todayStr();
 
+  const goals = store.getGoals();
+  const gdm = isGdmMode(goals);
+  const gdmCtx = gdm ? gdmState() : null;
+
   let opportunity = null;
   try {
-    opportunity = opp.getOpportunity(today, 7);
+    // GDM: her own food \u2194 blood sugar pattern leads when there is one.
+    opportunity = (gdm && gdmOpportunity(gdmCtx)) || opp.getOpportunity(today, 7);
   } catch (e) { logError('opportunity', e); }
   container.appendChild(ui.renderOpportunityCard(opportunity));
 
-  const goals = store.getGoals();
   const { section, log } = buildWeightSection();
   const days = store.getLast7Days(today).map(date => {
     const day = store.getDay(date);
@@ -864,7 +1203,17 @@ function renderTrends() {
   });
   const bars = ui.renderWeekBars(days, goals);
 
-  if (goals.nursing) {
+  if (gdm) {
+    // Blood sugar first; weight is a plain log, lower down.
+    const days14 = 14;
+    const recent = glu.readingsSince(store.getGlucoseReadings(), Date.now() - days14 * 864e5);
+    container.appendChild(gdmUi.renderGlucoseStats(glu.summarize(recent, gdmCtx.targets), days14));
+    container.appendChild(gdmUi.renderFoodsCard(glu.groupLearned(gdmCtx.learned), { onExport: () => openCareReport() }));
+    container.appendChild(bars);
+    const readingsLog = gdmUi.renderReadingsLog(recent, gdmCtx.targets, { onOpen: (r) => openReadingSheet(r) });
+    if (readingsLog) container.appendChild(readingsLog);
+    container.appendChild(section);
+  } else if (goals.nursing) {
     // Eating and drinking enough first; weight is a plain log, lower down.
     container.appendChild(bars);
     container.appendChild(ui.renderNursingFoodsCard());
@@ -883,9 +1232,9 @@ function buildWeightSection() {
   const stats = store.getWeightStats();
   const series = store.getWeightSeries(0);
   const goals = store.getGoals();
-  const nursing = !!goals.nursing;
-  // Nursing mode: no goal, no projection, and a change is not coloured as
-  // good or bad — weigh-ins are just a log.
+  // Nursing and GDM modes: no goal, no projection, and a change is not coloured
+  // as good or bad — weigh-ins are just a log.
+  const nursing = !!goals.nursing || !!goals.gdm;
   const weightGoal = nursing ? null : (goals.weightGoal || null);
   const dirClass = (n) => (nursing ? '' : n > 0 ? 'up' : n < 0 ? 'down' : '');
 
@@ -1023,7 +1372,11 @@ function endAddSession() {
 // Single funnel for every "food lands on the day" path: stamps addedAt + via
 // (only when recording is on — foods are untouched otherwise), adds, and tracks.
 function logFoodToDay(mealType, food, via, source) {
-  const stamped = usage.stampFood(food, via);
+  // When it was eaten (GDM pairing): a meal photo's capture time if it's on this
+  // day, else now when logging today. Never carried over from a recent/favorite.
+  const { eatenAt: _prev, ...clean } = food;
+  const eatenAt = eatenAtFor(via);
+  const stamped = usage.stampFood(eatenAt ? { ...clean, eatenAt } : clean, via);
   store.addFoodToMeal(currentDate, mealType, stamped);
   if (addSession) addSession.added = true;
   usage.track('food_add', {
@@ -1033,6 +1386,11 @@ function logFoodToDay(mealType, food, via, source) {
     name: food.name,
     servings: stamped.servings,
   });
+}
+
+function eatenAtFor(via) {
+  if (via === 'ai-photo' && aiPhotoTakenAt && glu.dateKeyForTs(aiPhotoTakenAt) === currentDate) return aiPhotoTakenAt;
+  return currentDate === ui.todayStr() ? Date.now() : null;
 }
 
 // ── Add Food Modal ──
@@ -2158,6 +2516,22 @@ function showServingPicker(food, mealType, ctx = {}) {
   updatePreview();
   updateSodiumNote();
 
+  // GDM: what her own readings say about this food, with a swap from her history.
+  // The swap opens its own serving picker — nothing is logged without her tap.
+  let gdmNote = null;
+  if (isGdmMode(goalsForNote)) {
+    const insight = glu.insightFor(food.name, mealType, gdmState().learned);
+    if (insight) {
+      gdmNote = gdmUi.renderGlucoseNote(insight, mealType, {
+        onSwap: (swapFood) => {
+          usage.track('glucose_swap', { mealType });
+          const { id: _i, servings: _s, eatenAt: _e, addedAt: _a, via: _v, ...clean } = swapFood;
+          showServingPicker(clean, mealType, { ...ctx, via: ctx.via || 'search' });
+        },
+      });
+    }
+  }
+
   // ── Fill in missing nutrients with AI ──
   // Database foods often lack sodium / fiber / sat fat (the "~" on Daily). One quiet
   // line offers to look up only those fields for this serving. Filled values are
@@ -2237,6 +2611,7 @@ function showServingPicker(food, mealType, ctx = {}) {
     ]),
     preview,
     sodiumNote,
+    ...(gdmNote ? [gdmNote] : []),
     fillLine,
     ui.el('div', { className: 'serving-actions' }, [
       ui.el('button', {
@@ -2426,6 +2801,7 @@ async function openBarcodeScanner(mealType) {
 let aiAbort = null;       // AbortController for the in-flight lookup (Cancel / closeModal)
 let aiPhotoUrl = null;    // object URL for the photo thumbnail
 let aiPhotoInput = null;  // one persistent hidden file input, reused per pick
+let aiPhotoTakenAt = null; // when the picked photo was taken (EXIF), used as the meal time
 
 function cancelAiLookup() {
   if (aiAbort) { aiAbort.abort(); aiAbort = null; }
@@ -2525,9 +2901,24 @@ function pickAiPhoto(mealType, query, note = '') {
   input.onchange = () => {
     const file = input.files && input.files[0];
     input.value = '';
-    if (file) showAiPhotoNote(file, mealType, query, note);
+    if (!file) return;
+    aiPhotoTakenAt = null;
+    photoTakenAt(file).then(t => { aiPhotoTakenAt = t; }).catch(() => {});
+    showAiPhotoNote(file, mealType, query, note);
   };
   input.click();
+}
+
+// When a photo was taken: EXIF DateTimeOriginal, else the file's own time when
+// it's plausible (a fresh camera shot is "now"). Null when neither is usable.
+async function photoTakenAt(file) {
+  const now = Date.now();
+  const ok = (t) => t && t <= now + 60000 && t >= now - 3 * 24 * 3600 * 1000;
+  try {
+    const t = glu.exifDateTaken(await file.slice(0, 256 * 1024).arrayBuffer());
+    if (ok(t)) return t;
+  } catch { /* no EXIF */ }
+  return ok(file.lastModified) ? file.lastModified : null;
 }
 
 // Step between picking a photo and sending it: thumbnail + an optional note.

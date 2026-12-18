@@ -76,13 +76,14 @@ function userDoc(path) {
 export async function pullFromCloud(store) {
   if (!currentUser) return;
   try {
-    const [profileSnap, goalsSnap, weightSnap, favSnap, myFoodsSnap, diagSnap] = await Promise.all([
+    const [profileSnap, goalsSnap, weightSnap, favSnap, myFoodsSnap, diagSnap, glucoseSnap] = await Promise.all([
       getDoc(userDoc('data/profile')),
       getDoc(userDoc('data/goals')),
       getDoc(userDoc('data/weight')),
       getDoc(userDoc('data/favorites')),
       getDoc(userDoc('data/myfoods')),
       getDoc(userDoc('data/diag')),
+      getDoc(userDoc('data/glucose')),
     ]);
 
     // A doc with an unconfirmed local change (see "Unsynced-change tracking" in
@@ -99,6 +100,11 @@ export async function pullFromCloud(store) {
     if (favSnap.exists() && !isDirty('favorites')) {
       const { items } = favSnap.data();
       if (items) store.replaceFavorites(items);
+    }
+    // Blood sugar readings (GDM mode). Same doc the gdm-tracker fork wrote.
+    if (glucoseSnap.exists() && !isDirty('glucose')) {
+      const { items } = glucoseSnap.data();
+      if (items) store.replaceGlucoseReadings(items);
     }
     if (myFoodsSnap.exists() && !isDirty('myfoods')) {
       const { items } = myFoodsSnap.data();
@@ -127,6 +133,7 @@ export async function pullFromCloud(store) {
     if ('weight' in dirty) pushWeight(store.getAllWeightEntries());
     if ('favorites' in dirty) pushFavorites(store.getFavorites());
     if ('myfoods' in dirty) pushMyFoods(store.getMyFoods());
+    if ('glucose' in dirty) pushGlucose(store.getGlucoseReadings());
   } catch (e) {
     console.warn('Cloud pull failed:', e);
     logError('pull from cloud', e);
@@ -171,6 +178,10 @@ export function pushFavorites(items) {
 
 export function pushMyFoods(items) {
   trackedPush('myfoods', 'myfoods', () => userDoc('data/myfoods'), { items });
+}
+
+export function pushGlucose(items) {
+  trackedPush('glucose', 'glucose', () => userDoc('data/glucose'), { items });
 }
 
 export function pushDay(date, dayData) {

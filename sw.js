@@ -24,6 +24,8 @@ const ASSETS = [
   '/meal-tracker/js/gestures.js',
   '/meal-tracker/js/errorlog.js',
   '/meal-tracker/js/ai-lookup.js',
+  '/meal-tracker/js/glucose.js',
+  '/meal-tracker/js/gdm-ui.js',
 ];
 
 self.addEventListener('install', e => {
