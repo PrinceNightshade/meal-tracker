@@ -119,15 +119,6 @@ export async function pullFromCloud(store) {
     daysSnap.forEach(d => { cloudDays[d.id] = d.data(); });
     const daysToPush = store.mergeCloudDays(cloudDays);
 
-    // Pull wellness (movement + sleep). Written by the nightly sync worker and
-    // by manual import; kept in its own collection, separate from `days`.
-    if (store.replaceAllWellness) {
-      const wellnessSnap = await getDocs(collection(db, 'users', currentUser.uid, 'wellness'));
-      const wellness = {};
-      wellnessSnap.forEach(d => { wellness[d.id] = d.data(); });
-      store.replaceAllWellness(wellness);
-    }
-
     // Re-send whatever never reached the server last time.
     daysToPush.forEach(date => pushDay(date, store.getDay(date)));
     const dirty = getDirty();
@@ -184,13 +175,6 @@ export function pushMyFoods(items) {
 
 export function pushDay(date, dayData) {
   trackedPush(`day:${date}`, 'day', () => doc(db, 'users', currentUser.uid, 'days', date), dayData);
-}
-
-// Wellness records live in their own collection (see wellness.js). The nightly
-// sync worker writes here server-side; the app writes here on manual import.
-export function pushWellness(date, record) {
-  if (!currentUser) return;
-  setDoc(doc(db, 'users', currentUser.uid, 'wellness', date), record).catch(e => pushFailed('wellness', e));
 }
 
 // Usage events (opt-in) and the error log (always on) live in their own

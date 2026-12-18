@@ -128,13 +128,13 @@ describe('nursing insights', () => {
   function ctx(cals, { water = [], caffeine = [], nursing = true } = {}) {
     const days = cals.map((c, i) => ({
       date: `2026-11-${String(i + 1).padStart(2, '0')}`,
-      hasFood: c !== null, wellness: null, water: water[i] ?? 0,
+      hasFood: c !== null, water: water[i] ?? 0,
       totals: { calories: c ?? 0, protein: 100, carbs: 150, fat: 60, addedSugars: 10, sodium: 1500, fiber: 35, caffeine: caffeine[i] ?? 0 },
     }));
     return {
       today: '2026-11-07', windowDays: 7,
       goals: { nursing, calories: 2400, protein: 90, sodiumGoal: 2300, fiberGoal: 30, waterGoal: 12, caffeineGoal: 300 },
-      days, prior: [], baseline: { steps: null, sleepMinutes: null }, allWellness: [],
+      days, prior: [],
     };
   }
   const ids = (c) => rankOpportunities(c).map(o => o.id);

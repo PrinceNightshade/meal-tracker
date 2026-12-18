@@ -2,13 +2,6 @@
 import { shiftDate, todayStr } from './ui.js';
 import { getCommonFood } from './api.js';
 
-// Wellness (movement + sleep) lives in its own module but is re-exported here
-// so the whole data layer is reachable through one `store` facade.
-export {
-  getWellness, getAllWellness, saveWellness, mergeWellness, deleteWellness,
-  replaceAllWellness, getWellnessForRange, getWellnessStats, importWellness,
-} from './wellness.js';
-
 const KEYS = {
   days: 'mt_days',
   goals: 'mt_goals',
@@ -793,14 +786,6 @@ export function removeRecentFood(mealType, foodName) {
   hideRecentFood(mealType, foodName);
 }
 
-// Hide a food across ALL meal types (used when dismissing a favorite — the user
-// doesn't want to see this food re-appear as a recent in the same meal type either).
-export function hideFromAllRecents(foodName) {
-  for (const mealType of ['breakfast', 'lunch', 'dinner', 'snacks']) {
-    hideRecentFood(mealType, foodName);
-  }
-}
-
 // ── Daily Totals ──
 
 export function getDayTotals(dateStr) {
@@ -870,40 +855,6 @@ export function getLast7Days(fromDate = null) {
     days.unshift(shiftDate(fromDate, -i));
   }
   return days;
-}
-
-export function getTotalsForRange(startDate, endDate) {
-  const totals = { calories: 0, protein: 0, carbs: 0, fat: 0, addedSugars: 0, sodium: 0, sodiumIncomplete: false, fiber: 0, fiberIncomplete: false, saturatedFat: 0, satFatIncomplete: false, caffeine: 0, caffeineIncomplete: false };
-
-  // Iterate through all dates between startDate and endDate
-  const current = new Date(startDate + 'T12:00:00');
-  const end = new Date(endDate + 'T12:00:00');
-
-  while (current <= end) {
-    const y = current.getFullYear();
-    const m = String(current.getMonth() + 1).padStart(2, '0');
-    const day = String(current.getDate()).padStart(2, '0');
-    const dateStr = `${y}-${m}-${day}`;
-
-    const dayTotals = getDayTotals(dateStr);
-    totals.calories += dayTotals.calories;
-    totals.protein += dayTotals.protein;
-    totals.carbs += dayTotals.carbs;
-    totals.fat += dayTotals.fat;
-    totals.addedSugars += dayTotals.addedSugars;
-    totals.sodium += dayTotals.sodium;
-    if (dayTotals.sodiumIncomplete) totals.sodiumIncomplete = true;
-    totals.fiber += dayTotals.fiber;
-    if (dayTotals.fiberIncomplete) totals.fiberIncomplete = true;
-    totals.saturatedFat += dayTotals.saturatedFat;
-    if (dayTotals.satFatIncomplete) totals.satFatIncomplete = true;
-    totals.caffeine += dayTotals.caffeine;
-    if (dayTotals.caffeineIncomplete) totals.caffeineIncomplete = true;
-
-    current.setDate(current.getDate() + 1);
-  }
-
-  return totals;
 }
 
 export function getFoodsForRange(startDate, endDate) {

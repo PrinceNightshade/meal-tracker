@@ -88,32 +88,6 @@ export function renderRing(current, goal, label, unit = '', size = 120, stroke =
 
 // ── Progress Bar (kept for food details modal etc.) ──
 
-export function renderProgressBar(current, goal, label, unit = '', inverse = false) {
-  const pct = goal > 0 ? Math.min((current / goal) * 100, 100) : 0;
-  const over = current > goal;
-
-  let color;
-  if (inverse) {
-    color = over ? '#a78bfa' : pct >= 85 ? '#ef4444' : pct >= 40 ? '#fbbf24' : '#22c55e';
-  } else {
-    color = over ? 'var(--over)' : pct >= 85 ? 'var(--good)' : pct >= 50 ? 'var(--warn)' : 'var(--over)';
-  }
-
-  const wrapper = el('div', { className: 'progress-bar-wrapper' }, [
-    el('div', { className: 'progress-bar-header' }, [
-      el('span', { className: 'progress-bar-label', textContent: label }),
-      el('span', { className: 'progress-bar-value', textContent: `${current} / ${goal}${unit}` }),
-    ]),
-    el('div', { className: 'progress-bar-track' }, [
-      el('div', {
-        className: 'progress-bar-fill',
-        style: `width: ${pct}%; background-color: ${color};`,
-      }),
-    ]),
-  ]);
-  return wrapper;
-}
-
 // ── Macro card (replaces individual macro rings) ──
 
 // `inverse` cards (added sugar, sodium, saturated fat — the "keep under" row) use inverse
@@ -489,7 +463,7 @@ export function renderNursingFoodsCard() {
 }
 
 // ── Opportunity card (top of Trends) ──
-// Driven by js/opportunity.js — one ranked insight across food/movement/sleep
+// Driven by js/opportunity.js — one ranked insight across the week's food
 // over a rolling window. Reuses the .insight-card visual language.
 
 const OPP_ICONS = {
@@ -538,40 +512,6 @@ export function renderOpportunityCard(opportunity) {
   }
 
   return card;
-}
-
-// ── Movement + sleep strip (surfaces the new data streams on Daily) ──
-
-function fmtSleep(mins) {
-  if (!mins) return '—';
-  const h = Math.floor(mins / 60);
-  const m = Math.round(mins % 60);
-  return `${h}h ${String(m).padStart(2, '0')}m`;
-}
-
-export function renderWellnessStrip(stats, { onEmptyClick } = {}) {
-  if (!stats || !stats.daysWithData) {
-    const hint = el('button', {
-      className: 'wellness-strip wellness-strip--empty',
-      'data-usage-section': 'wellness-strip',
-      type: 'button',
-      onClick: () => onEmptyClick && onEmptyClick(),
-    }, [
-      el('span', { className: 'wellness-strip__hint', textContent: 'Add movement & sleep — import in Goals →' }),
-    ]);
-    return hint;
-  }
-
-  const cell = (label, value) => el('div', { className: 'wellness-strip__cell', 'data-usage-el': 'wellness-' + label.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '') }, [
-    el('div', { className: 'wellness-strip__val', textContent: value }),
-    el('div', { className: 'wellness-strip__label', textContent: label }),
-  ]);
-
-  return el('div', { className: 'wellness-strip', 'data-usage-section': 'wellness-strip' }, [
-    cell('STEPS / DAY', stats.avgSteps != null ? Math.round(stats.avgSteps).toLocaleString() : '—'),
-    cell('SLEEP / NIGHT', fmtSleep(stats.avgSleepMinutes)),
-    cell('WORKOUT DAYS', `${stats.workoutDays}`),
-  ]);
 }
 
 // ── Meal Section ──
@@ -1117,11 +1057,6 @@ export function formatServing(food) {
 export function formatDate(dateStr) {
   const d = new Date(dateStr + 'T12:00:00');
   return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
-}
-
-export function formatDateCompact(dateStr) {
-  const d = new Date(dateStr + 'T12:00:00');
-  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
 function formatShortDate(dateStr) {

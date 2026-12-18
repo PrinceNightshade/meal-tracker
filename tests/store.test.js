@@ -317,13 +317,6 @@ describe('Fiber', () => {
     assert.equal(t.fiberIncomplete, false);
   });
 
-  test('getTotalsForRange aggregates fiber and propagates incomplete', () => {
-    store.addFoodToMeal('2026-04-05', 'breakfast', { id: 'a', name: 'Zzz Oats', calories: 150, protein: 5, carbs: 27, fat: 3, fiber: 4, servings: 1 });
-    store.addFoodToMeal('2026-04-06', 'breakfast', { id: 'b', name: 'Zzz Mystery', calories: 100, protein: 1, carbs: 10, fat: 1, servings: 1 });
-    const t = store.getTotalsForRange('2026-04-05', '2026-04-06');
-    assert.equal(t.fiber, 4);
-    assert.equal(t.fiberIncomplete, true);
-  });
 });
 
 // ── Saturated fat totals + goals ──
@@ -365,14 +358,6 @@ describe('Saturated fat', () => {
     const t = store.getDayTotals('2026-05-04');
     assert.equal(t.saturatedFat, 0);
     assert.equal(t.satFatIncomplete, false);
-  });
-
-  test('getTotalsForRange aggregates saturated fat and propagates incomplete', () => {
-    store.addFoodToMeal('2026-05-05', 'breakfast', { id: 'a', name: 'Zzz Bacon', calories: 160, protein: 10, carbs: 0, fat: 12, saturatedFat: 4, servings: 1 });
-    store.addFoodToMeal('2026-05-06', 'breakfast', { id: 'b', name: 'Zzz Mystery', calories: 100, protein: 1, carbs: 10, fat: 1, servings: 1 });
-    const t = store.getTotalsForRange('2026-05-05', '2026-05-06');
-    assert.equal(t.saturatedFat, 4);
-    assert.equal(t.satFatIncomplete, true);
   });
 
   test('COMMON_FOODS enrichment fills saturatedFat for a logged food that lacks it', () => {

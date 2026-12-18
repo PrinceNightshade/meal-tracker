@@ -3,7 +3,6 @@ import * as store from './store.js';
 import { searchCommonFoods, searchFoodsFromAPI, lookupBarcode, debounce, getCommonFood, normalizeFoodKey, findLowerSodiumSwap, partitionByMatch } from './api.js';
 import * as ui from './ui.js';
 import * as fb from './firebase.js';
-import * as analytics from './analytics.js';
 import * as opp from './opportunity.js';
 import { initSW } from './sw-manager.js';
 import * as usage from './usage.js';
@@ -25,15 +24,8 @@ store.setStorageErrorHandler((e) => {
   showToast('Storage is full — that change was not saved');
 });
 
-// Movement + sleep is shelved (Nov 2026): the Apple Health hookup never got
-// working, so the Daily strip and the Goals import section are hidden. The data
-// layer (wellness.js), opportunity detectors and the syncWellness function are
-// left in place — flip this to bring the UI back.
-const WELLNESS_UI = false;
-
 let currentDate = ui.todayStr();
 let currentView = 'daily'; // daily | trends | goals (the "You" tab)
-let currentInsightIndex = 0; // for cycling through analytics insights
 let activeCameraStream = null; // track live camera so closeModal can stop it
 let activeScanTimer = null; // barcode poll loop — cleared alongside the camera
 let activeScanVideo = null; // <video> preview element — paused/detached on stop
@@ -340,14 +332,6 @@ function renderDaily() {
     const logged = Object.values(day.meals || {}).some(arr => arr && arr.length > 0);
     const note = ui.getFloorNote(totals, goals, { isToday: currentDate === ui.todayStr(), hour: new Date().getHours(), logged });
     if (note) container.appendChild(ui.renderFloorNote(note));
-  }
-
-  if (WELLNESS_UI) {
-    // Movement + sleep strip (surfaces the new data streams; taps through to import)
-    const wStats = store.getWellnessStats(7, currentDate);
-    container.appendChild(ui.renderWellnessStrip(wStats, {
-      onEmptyClick: () => switchView('goals'),
-    }));
   }
 
   // Meals
@@ -808,103 +792,6 @@ function renderGoals() {
 
   // Nursing mode hides the weight goal (and with it the projection on Trends).
   if (!nursingOn) container.appendChild(ui.collapsible('Weight Goal', weightSummary, weightContent, { startOpen: !goals.weightGoal, usageSection: 'goals-weight' }));
-
-  if (WELLNESS_UI) {
-    // ── Wellness Data (movement + sleep import) ──
-    // Phase 1 ingest path: import steps/workouts/sleep from a CSV or JSON file
-    // (or pasted text) so the wellness UI can be built before the nightly Apple
-    // Health → Shortcut sync is wired up. Also a permanent manual fallback.
-    const wellnessStats = store.getWellnessStats(30);
-    const wellnessSummary = wellnessStats.daysWithData
-      ? `${wellnessStats.daysWithData} day${wellnessStats.daysWithData === 1 ? '' : 's'} · ~${wellnessStats.avgSteps ?? '—'} steps/day`
-      : 'No data yet';
-
-    const statusEl = ui.el('div', { className: 'wellness-import__status', textContent: '' });
-
-    const runImport = (text) => {
-      const result = store.importWellness(text);
-      if (result.error) {
-        statusEl.textContent = result.error;
-        statusEl.classList.add('is-error');
-        return;
-      }
-      statusEl.classList.remove('is-error');
-      // Push each imported day to the cloud (mirrors the manual-import fallback
-      // into Firestore so it survives reinstalls and reaches other devices).
-      for (const date of result.dates) {
-        fb.pushWellness(date, store.getWellness(date));
-      }
-      // Leave the section open with its status visible rather than re-rendering
-      // Goals (which would collapse it and drop this confirmation). The summary
-      // line refreshes next time Goals is opened.
-      const stats = store.getWellnessStats(30);
-      statusEl.textContent = `Imported ${result.imported} day${result.imported === 1 ? '' : 's'}. Now tracking ${stats.daysWithData} day${stats.daysWithData === 1 ? '' : 's'}.`;
-      showToast(`Imported ${result.imported} day${result.imported === 1 ? '' : 's'} of wellness data`);
-      pasteArea.value = '';
-    };
-
-    const fileInput = ui.el('input', {
-      type: 'file',
-      accept: '.csv,.json,.txt,text/csv,application/json',
-      className: 'wellness-import__file',
-      onChange: (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => runImport(String(reader.result || ''));
-        reader.onerror = () => { statusEl.textContent = 'Could not read file.'; statusEl.classList.add('is-error'); };
-        reader.readAsText(file);
-      },
-    });
-
-    const pasteArea = ui.el('textarea', {
-      className: 'wellness-import__paste',
-      rows: '4',
-      placeholder: 'date,steps,activeMinutes,sleepMinutes,sleepScore,restingHR,workout,workoutMin,workoutCalories\n2026-09-06,8432,47,412,78,54,run,32,410',
-    });
-
-    // Auto-sync setup: the nightly iOS Shortcut needs this Firebase user id.
-    const syncUser = fb.getCurrentUser();
-    const syncIdBlock = syncUser
-      ? ui.el('div', { className: 'sync-id-row' }, [
-          ui.el('code', { className: 'sync-id', textContent: syncUser.uid }),
-          ui.el('button', {
-            className: 'btn-secondary',
-            textContent: 'Copy',
-            onClick: (e) => {
-              const btn = e.target;
-              navigator.clipboard?.writeText(syncUser.uid)
-                .then(() => { btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1500); })
-                .catch(() => { btn.textContent = 'Copy failed'; });
-            },
-          }),
-        ])
-      : ui.el('p', { className: 'wellness-import__status', textContent: 'Sign in (top-right) to see your Sync ID.' });
-
-    const wellnessContent = ui.el('div', { className: 'collapsible-content' }, [
-      ui.el('p', { className: 'wellness-import__hint', textContent: 'Import steps, workouts, and sleep from a CSV or JSON file — or paste rows below. Days merge, so a steps-only import won’t erase that day’s sleep.' }),
-      ui.el('div', { className: 'goal-row' }, [
-        ui.el('label', { textContent: 'Import file (.csv / .json)' }),
-        fileInput,
-      ]),
-      pasteArea,
-      ui.el('button', {
-        className: 'btn-secondary',
-        textContent: 'Import pasted rows',
-        onClick: () => {
-          const text = pasteArea.value.trim();
-          if (!text) { statusEl.textContent = 'Paste some rows first.'; statusEl.classList.add('is-error'); return; }
-          runImport(text);
-        },
-      }),
-      statusEl,
-      ui.el('div', { className: 'goal-divider' }),
-      ui.el('p', { className: 'wellness-import__hint', textContent: 'Auto-sync (Apple Health → nightly): paste this Sync ID into your iOS Shortcut. Setup steps live in functions/README.md.' }),
-      syncIdBlock,
-    ]);
-
-    container.appendChild(ui.collapsible('Wellness Data', wellnessSummary, wellnessContent, { startOpen: false, usageSection: 'goals-wellness' }));
-  }
 
   // ── Usage recording (opt-in, account-level) ──
   // Autosaves on change like the rest of Goals. The flag lives on the synced goals

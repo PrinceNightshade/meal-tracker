@@ -10,7 +10,6 @@ function ctxWith(fibers, { incomplete = [], fiberGoal = 30 } = {}) {
   const days = fibers.map((f, i) => ({
     date: `2026-06-${String(i + 1).padStart(2, '0')}`,
     hasFood: f !== null,
-    wellness: null,
     totals: {
       calories: f === null ? 0 : 1800, protein: 160, carbs: 150, fat: 60, addedSugars: 10,
       sodium: 1500, fiber: f ?? 0, fiberIncomplete: !!incomplete[i],
@@ -18,7 +17,7 @@ function ctxWith(fibers, { incomplete = [], fiberGoal = 30 } = {}) {
   }));
   return {
     today: '2026-06-07', windowDays: 7, goals: { calories: 2000, protein: 150, sodiumGoal: 2300, fiberGoal },
-    days, prior: [], baseline: { steps: null, sleepMinutes: null }, allWellness: [],
+    days, prior: [],
   };
 }
 

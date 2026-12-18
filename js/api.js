@@ -79,17 +79,6 @@ function extractNutrients(foodNutrients) {
   return result;
 }
 
-// Extract added sugars from Open Food Facts data
-function extractAddedSugarsFromOFF(product) {
-  // Look for added_sugars_100g or sugars_100g field
-  if (product.sugars_100g && product.sugars_100g > 0) {
-    // For now, use total sugars as a proxy if no added sugar is explicitly marked
-    // A better source would be the NOVA classification, but OFF's added_sugars field is unreliable
-    return Math.round(product.sugars_100g * 10) / 10;
-  }
-  return null;
-}
-
 // Caffeine (mg) from Open Food Facts. OFF normalises nutriments to grams, so
 // caffeine_100g = 0.032 means 32 mg. Returns null when absent or implausible
 // (over 1 g per 100 g / serving is a data-entry error, not a food).
@@ -251,15 +240,6 @@ export async function searchFoodsFromAPI(query, pageSize = 15, alreadySeen = new
   addAll(usdaBranded);
 
   return merged.slice(0, pageSize);
-}
-
-// Legacy combined search — kept for any future use
-export async function searchFoods(query, pageSize = 15) {
-  if (!query || query.trim().length < 2) return [];
-  const commonResults = searchCommonFoods(query);
-  const seen = new Set(commonResults.map(f => normalizeFoodKey(f.name)));
-  const apiResults = await searchFoodsFromAPI(query, pageSize, seen);
-  return [...commonResults, ...apiResults].slice(0, pageSize);
 }
 
 async function searchUSDA(query, pageSize = 15) {

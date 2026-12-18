@@ -199,14 +199,6 @@ input, select, textarea { font-size: max(16px, 1em); }
 }
 .date-nav__streak.hidden { display: none; }
 
-.btn-ghost {
-  background: none; border: none;
-  color: var(--ink-3); cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center;
-  padding: 4px;
-  min-width: 44px; min-height: 44px;
-}
-
 .btn-profile {
   width: 34px; height: 34px; border-radius: 100px;
   background: var(--surface);
@@ -231,21 +223,6 @@ input, select, textarea { font-size: max(16px, 1em); }
   box-shadow: var(--card-shadow);
   position: relative; overflow: hidden;
 }
-.daily-summary__corner {
-  position: absolute; top: 16px;
-  font-family: var(--font-mono); font-size: var(--t-eyebrow);
-  color: var(--ink-3); letter-spacing: 0.8px;
-}
-.daily-summary__corner--left  { left: 18px; }
-.daily-summary__corner--right { right: 18px; text-align: right; }
-.daily-summary__corner b {
-  display: block; margin-top: 2px;
-  font-family: var(--font); font-weight: 600; font-size: 20px;
-  letter-spacing: -0.5px; line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-.daily-summary__corner--left  b { color: var(--accent); }
-.daily-summary__corner--right b { color: var(--ink); }
 
 /* Prev/next overlay buttons inside the rings hero card.
    Pinned to the ring's vertical center (20px card padding + half of the
@@ -306,13 +283,7 @@ input, select, textarea { font-size: max(16px, 1em); }
   margin-top: 18px;
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
 }
-.macro-row--build {
-  grid-template-columns: repeat(2, 1fr);
-}
-.macro-row--limit {
-  margin-top: 8px;
-  grid-template-columns: repeat(2, 1fr);
-}
+
 /* Carbs & fat footer — calm one-liner; expands to full cards. Escalates to an
    amber, sodium-note-style alert only when carbs/fat run well over goal. */
 .macro-footer { margin-top: 12px; }
@@ -474,49 +445,6 @@ input, select, textarea { font-size: max(16px, 1em); }
 }
 .insight-card__chart .bar.warn span { color: var(--ink); font-weight: 600; }
 
-/* Movement + sleep strip (Daily) */
-.wellness-strip {
-  display: grid; grid-template-columns: repeat(3, 1fr);
-  gap: 8px; margin: 10px 0 2px;
-}
-.wellness-strip__cell {
-  background: var(--surface-2); border: 1px solid var(--hair);
-  border-radius: 14px; padding: 10px 8px; text-align: center;
-}
-.wellness-strip__val {
-  font-family: var(--font-mono); font-size: 17px; font-weight: 600;
-  color: var(--ink); line-height: 1.1;
-}
-.wellness-strip__label {
-  font-size: 9px; letter-spacing: 0.6px; color: var(--ink-3);
-  margin-top: 4px; font-weight: 600;
-}
-.wellness-strip--empty {
-  display: block; width: 100%; grid-template-columns: none;
-  background: var(--surface-2); border: 1px dashed var(--hair);
-  border-radius: 14px; padding: 12px; cursor: pointer;
-  color: var(--ink-2); font-size: 13px; text-align: center;
-}
-.wellness-strip--empty:active { background: var(--surface); }
-.wellness-strip__hint { color: var(--ink-2); }
-.insight-card__note {
-  margin-top: 12px;
-  padding: 10px 12px;
-  background: var(--surface-2);
-  border: 1px solid var(--hair);
-  border-radius: 12px;
-  display: flex; align-items: center; gap: 10px;
-}
-.insight-card__note .trend {
-  width: 20px; height: 20px;
-  border-radius: 100px; flex-shrink: 0;
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.insight-card__note .trend-up   { background: rgba(212,71,71,0.15);  color: var(--over); }
-.insight-card__note .trend-down { background: rgba(125,224,122,0.15); color: var(--good); }
-.note__title { font-size: 12.5px; color: var(--ink); font-weight: 500; }
-.note__sub   { font-family: var(--font-mono); font-size: 10px; color: var(--ink-3); letter-spacing: 0.3px; margin-top: 1px; }
-
 /* ── Action row (water + scan + log) ──────────────────────────────── */
 
 .action-row {
@@ -556,12 +484,7 @@ input, select, textarea { font-size: max(16px, 1em); }
   font-family: var(--font-mono);
   font-size: 9px; color: var(--ink-3);
 }
-.water-count {
-  font-size: 14px; color: var(--ink-3);
-  display: inline-block;
-  transition: transform 150ms ease-out;
-}
-.water-count.pulse { transform: scale(1.15); }
+
 .round-ghost {
   width: 24px; height: 24px; min-width: 24px;
   border-radius: 100px;
@@ -572,13 +495,6 @@ input, select, textarea { font-size: max(16px, 1em); }
 }
 .action-btn { justify-content: center; }
 .action-btn .ico--accent { color: var(--accent); }
-.action-btn--primary {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: transparent;
-  box-shadow: 0 0 24px var(--accent-glow);
-  font-weight: 700; letter-spacing: 0.3px;
-}
 
 /* ── Meal sections ────────────────────────────────────────────────── */
 
@@ -619,12 +535,7 @@ input, select, textarea { font-size: max(16px, 1em); }
   color: var(--ink); letter-spacing: -0.2px;
   display: flex; align-items: center; gap: 6px;
 }
-.meal-time {
-  font-family: var(--font-mono);
-  font-size: 9.5px; color: var(--ink-3);
-  letter-spacing: 0.6px; margin-top: 1px;
-  text-transform: uppercase;
-}
+
 .meal-cals {
   font-family: var(--font);
   font-weight: 600; font-size: 18px;
@@ -690,8 +601,6 @@ input, select, textarea { font-size: max(16px, 1em); }
 .btn-fav { color: var(--ink-3); }
 .btn-fav.active,
 .btn-fav.is-fav { color: var(--warn); }
-.btn-star { background: none; border: none; padding: 0; width: 22px; height: 22px; color: var(--ink-3); display: inline-flex; align-items: center; justify-content: center; }
-.btn-star.is-fav { color: var(--warn); }
 
 /* ── Weight projection + chart ────────────────────────────────────── */
 
@@ -713,21 +622,7 @@ input, select, textarea { font-size: max(16px, 1em); }
   color: var(--ink-3);
   font-size: 13px; font-style: italic; padding: 14px 18px;
 }
-.weight-projection__head {
-  display: flex; align-items: flex-start; justify-content: space-between;
-}
-.weight-projection__eyebrow {
-  font-family: var(--font-mono);
-  font-size: var(--t-eyebrow);
-  color: var(--ink-3); letter-spacing: 1.2px;
-}
-.weight-projection__copy {
-  margin-top: 4px;
-  font-size: 17px; color: var(--ink);
-  line-height: 1.3; letter-spacing: -0.3px;
-}
-.weight-projection__copy .target { color: var(--accent); font-weight: 600; }
-.weight-projection__copy .date   { font-weight: 600; }
+
 .projection-label {
   display: block;
   font-family: var(--font-mono);
@@ -747,19 +642,19 @@ input, select, textarea { font-size: max(16px, 1em); }
   border-radius: 12px;
   text-align: center;
 }
-.weight-stat__label, .stat-label {
+.stat-label {
   font-family: var(--font-mono);
   font-size: 9px; color: var(--ink-3); letter-spacing: 1px;
   display: block;
 }
-.weight-stat__value, .stat-value {
+.stat-value {
   margin-top: 2px;
   font-family: var(--font); font-weight: 600; font-size: 18px;
   font-variant-numeric: tabular-nums; letter-spacing: -0.5px;
   display: block;
 }
-.weight-stat--good .weight-stat__value, .stat-value.down { color: var(--good); }
-.weight-stat--over .weight-stat__value, .stat-value.up { color: var(--over); }
+.stat-value.down { color: var(--good); }
+.stat-value.up { color: var(--over); }
 
 /* Weight trend chart legend + hint */
 .weight-legend { display: flex; gap: 14px; margin: 4px 0 6px; }
@@ -833,7 +728,7 @@ input, select, textarea { font-size: max(16px, 1em); }
   border-color: var(--accent-dim);
   box-shadow: 0 0 24px var(--accent-glow);
 }
-.collapsible-header, .collapsible__head {
+.collapsible-header {
   padding: 14px 16px;
   display: flex; align-items: center; gap: 8px;
   cursor: pointer; user-select: none;
@@ -843,25 +738,21 @@ input, select, textarea { font-size: max(16px, 1em); }
   color: var(--ink); letter-spacing: -0.2px; margin: 0;
   flex-shrink: 0;
 }
-.collapsible__title {
-  font-size: var(--t-body); font-weight: 600;
-  color: var(--ink); letter-spacing: -0.2px;
-}
-.collapsible-summary, .collapsible__sub {
+
+.collapsible-summary {
   font-family: var(--font-mono);
   font-size: var(--t-micro); color: var(--ink-3);
   letter-spacing: 0.3px; margin-top: 2px;
   flex: 1; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
 }
-.collapsible.open .collapsible__sub { color: var(--accent); }
-.collapsible-chevron, .collapsible__chev {
+
+.collapsible-chevron {
   font-size: 18px; color: var(--ink-3);
   transition: transform 0.2s ease;
   flex-shrink: 0; margin-left: auto;
   display: inline-flex; align-items: center;
 }
-.collapsible.open .collapsible-chevron,
-.collapsible.open .collapsible__chev {
+.collapsible.open .collapsible-chevron {
   transform: rotate(90deg); color: var(--accent);
 }
 .collapsible-body {
@@ -869,7 +760,7 @@ input, select, textarea { font-size: max(16px, 1em); }
   transition: max-height 0.3s ease;
 }
 .collapsible-body.open { max-height: 2000px; }
-.collapsible-body > *, .collapsible__body {
+.collapsible-body > * {
   padding: 14px 16px;
   border-top: 1px solid var(--hair-2);
   background: var(--surface-2);
@@ -913,7 +804,7 @@ input, select, textarea { font-size: max(16px, 1em); }
   margin: 16px 0 12px;
   padding-right: 44px;
 }
-#modal-close, .modal__close {
+#modal-close {
   position: absolute; top: 14px; right: 14px;
   width: 32px; height: 32px; border-radius: 100px;
   background: var(--surface-2); border: 1px solid var(--hair);
@@ -977,7 +868,7 @@ input, select, textarea { font-size: max(16px, 1em); }
   padding: 10px 20px;
   font-family: var(--font); font-size: 15px; cursor: pointer;
 }
-.btn-danger, .btn-delete {
+.btn-delete {
   background: transparent; color: var(--over);
   border: 1px solid var(--hair);
   border-radius: 14px;
@@ -1141,33 +1032,8 @@ input, select, textarea { font-size: max(16px, 1em); }
 .usage-toggle.saved { border-color: var(--good); }
 .usage-setting__hint { font-size: 13px; color: var(--ink-3); line-height: 1.4; margin: 0 0 8px; max-width: 34em; }
 
-/* Wellness data import */
-.wellness-import__hint { font-size: 13px; color: var(--ink-2); line-height: 1.4; margin-bottom: 12px; }
-.wellness-import__file { font-size: 13px; color: var(--ink-2); max-width: 200px; }
-.wellness-import__paste {
-  width: 100%; box-sizing: border-box; margin-top: 4px;
-  padding: 10px; border: 1px solid var(--hair); border-radius: 10px;
-  background: var(--bg); color: var(--ink);
-  font-family: var(--font-mono); font-size: 12px; line-height: 1.4;
-  resize: vertical;
-}
-.wellness-import__status { font-size: 13px; color: var(--ink-2); margin-top: 8px; min-height: 1em; }
-.wellness-import__status.is-error { color: var(--warn); }
-.sync-id-row { display: flex; align-items: center; gap: 8px; }
-.sync-id {
-  flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap;
-  font-family: var(--font-mono); font-size: 12px; color: var(--ink-2);
-  background: var(--bg); border: 1px solid var(--hair);
-  border-radius: 8px; padding: 8px 10px;
-}
-.sync-id-row .btn-secondary { flex-shrink: 0; padding: 8px 12px; font-size: 13px; }
-
 /* TDEE suggestion */
-.tdee-suggestion {
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-dim);
-  border-radius: var(--radius); padding: 14px; margin-bottom: 12px;
-}
+
 .tdee-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .tdee-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--accent); font-family: var(--font-mono); }
 .tdee-value { font-size: 18px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
@@ -1264,8 +1130,7 @@ input, select, textarea { font-size: max(16px, 1em); }
   gap: 6px; margin-bottom: 10px;
 }
 .manual-row--pair { grid-template-columns: 1fr 1fr; }
-.manual-row--trio { grid-template-columns: 1fr 1fr 1fr; }
-.manual-row--trio .input-manual { padding-left: 4px; padding-right: 4px; }
+
 .input-manual {
   width: 100%; padding: 8px 10px;
   border: 1px solid var(--hair);
@@ -1280,10 +1145,7 @@ input, select, textarea { font-size: max(16px, 1em); }
   font-size: var(--t-eyebrow); color: var(--ink-3);
   letter-spacing: 1.4px; text-transform: uppercase;
 }
-.section-head {
-  display: flex; align-items: baseline; justify-content: space-between;
-  padding: 20px 22px 8px;
-}
+
 .my-food-badge {
   display: inline-block; margin-left: 6px;
   padding: 1px 5px; font-size: 10px; font-weight: 600;
@@ -1375,14 +1237,6 @@ input, select, textarea { font-size: max(16px, 1em); }
 .analyze-item-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .analyze-item-portion { font-size: 12px; color: var(--ink-3); }
 .analyze-item-macros { font-size: 12px; color: var(--ink-2); font-family: var(--font-mono); }
-.analyze-item-qty { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.analyze-qty-label { font-size: 13px; color: var(--ink-3); }
-.analyze-item-servings {
-  width: 52px; padding: 4px 6px;
-  border: 1px solid var(--hair); border-radius: 6px;
-  font-size: 13px; text-align: center;
-  background: var(--bg); color: var(--ink);
-}
 
 /* ── AI lookup (add-sheet rows, photo note, review sheet) ─────────── */
 
@@ -1544,28 +1398,6 @@ input, select, textarea { font-size: max(16px, 1em); }
   border-color: var(--good);
 }
 
-/* ── AI key (Goals) ───────────────────────────────────────────────── */
-
-.ai-key-desc { font-size: 13px; color: var(--ink-2); margin-bottom: 14px; line-height: 1.5; }
-.ai-key-input { font-family: var(--font-mono); letter-spacing: 1px; }
-.ai-key-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
-.ai-key-link { font-size: 13px; color: var(--accent); text-decoration: none; }
-.ai-key-link:hover { text-decoration: underline; }
-
-/* ── Weight footer (daily tiny entry) ────────────────────────────── */
-
-.weight-footer {
-  display: flex; align-items: center; justify-content: center;
-  gap: 6px; padding: 10px 0;
-  font-size: 13px; color: var(--ink-3);
-}
-.input-weight-sm {
-  width: 64px; padding: 3px 6px;
-  border: 1px solid var(--hair); border-radius: 6px;
-  font-size: 13px; background: var(--bg); color: var(--ink);
-  text-align: center; font-family: var(--font-mono);
-}
-
 /* ── Responsive ───────────────────────────────────────────────────── */
 
 @media (max-width: 360px) {
@@ -1573,11 +1405,8 @@ input, select, textarea { font-size: max(16px, 1em); }
   .macro-card__value b { font-size: 14px; }
   .manual-row { grid-template-columns: 1fr 1fr; }
   .action-row { grid-template-columns: 1fr 1fr; }
-  .action-row > .action-btn--primary { grid-column: span 2; }
-}
 
-/* ── Section spacing ──────────────────────────────────────────────── */
-.daily-section-gap { height: 8px; }
+}
 
 /* ── Compact Daily hero ───────────────────────────────────────────── */
 /* Ring beside the four headline macros (as lines), carbs/fat footer under.
