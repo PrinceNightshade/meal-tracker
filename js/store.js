@@ -1,6 +1,7 @@
 // store.js — localStorage data layer
 import { shiftDate, todayStr } from './ui.js';
 import { getCommonFood } from './api.js';
+import { matchKey } from './text-key.js';
 
 const KEYS = {
   days: 'mt_days',
@@ -508,8 +509,9 @@ export function isMealTemplate(entry) {
 
 // Single-food search only — saved meals are searched separately (searchSavedMeals).
 export function searchMyFoods(query) {
-  const q = query.toLowerCase();
-  return getMyFoods().filter(f => !isMealTemplate(f) && f.name && f.name.toLowerCase().includes(q));
+  const q = matchKey(query);
+  if (!q) return [];
+  return getMyFoods().filter(f => !isMealTemplate(f) && f.name && matchKey(f.name).includes(q));
 }
 
 // Case-insensitive name lookup across ALL My Foods entries (single foods and
@@ -577,12 +579,12 @@ export function getSavedMeals(mealType) {
 }
 
 // Name search across ALL meal types. Every whitespace-separated token must appear
-// in the name (case-insensitive), so "oat" matches "Oatmeal+".
+// in the name (case and accents ignored), so "oat" matches "Oatmeal+".
 export function searchSavedMeals(query) {
-  const tokens = (query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const tokens = matchKey(query).split(' ').filter(Boolean);
   if (tokens.length === 0) return [];
   return getSavedMeals().filter(m => {
-    const name = (m.name || '').toLowerCase();
+    const name = matchKey(m.name);
     return tokens.every(t => name.includes(t));
   });
 }
@@ -841,7 +843,8 @@ export function getGlucoseForDate(dateStr) {
 // ── History Search ──
 
 export function searchHistory(query) {
-  const q = query.toLowerCase();
+  const q = matchKey(query);
+  if (!q) return [];
   const days = getAllDays();
   const seen = new Set();
   const results = [];
@@ -854,8 +857,8 @@ export function searchHistory(query) {
       for (const food of day.meals[mealType]) {
         if (!food.name) continue;
         const key = food.name.toLowerCase();
-        if (!key.includes(q)) continue;
         if (seen.has(key)) continue;
+        if (!matchKey(food.name).includes(q)) continue;
         seen.add(key);
         results.push({ ...food, source: food.source || 'history' });
       }

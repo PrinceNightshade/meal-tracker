@@ -16,6 +16,8 @@ const ASSETS = [
   '/meal-tracker/js/store.js',
   '/meal-tracker/js/api.js',
   '/meal-tracker/js/common-foods.js',
+  '/meal-tracker/js/named-dishes.js',
+  '/meal-tracker/js/text-key.js',
   '/meal-tracker/js/ui.js',
   '/meal-tracker/js/opportunity.js',
   '/meal-tracker/js/firebase.js',

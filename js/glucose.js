@@ -26,6 +26,8 @@
 // Framing guardrail: these are patterns in her own log, never medical advice;
 // targets come from her care team (goals.glucoseFasting / glucosePostMeal).
 
+import { textKey } from './text-key.js';
+
 export const GLUCOSE_TYPES = ['fasting', 'breakfast', 'lunch', 'dinner', 'snack'];
 
 const TYPE_LABELS = {
@@ -134,15 +136,9 @@ export function suggestType(ts = Date.now()) {
   return 'snack';
 }
 
-// Same normalisation idea as api.js normalizeFoodKey (kept local so this module
-// stays dependency-free): "White Rice" / "white rice " / "WHiTe-rice" match.
-export function foodKey(name) {
-  return String(name || '')
-    .toLowerCase()
-    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
+// "White Rice" / "white rice " / "WHiTe-rice" are one food. Names in any alphabet keep
+// their letters, so different dishes are never learned as one.
+export const foodKey = textKey;
 
 const carbsOf = (food) => Math.max(0, (Number(food.carbs) || 0) * (Number(food.servings) || 1));
 

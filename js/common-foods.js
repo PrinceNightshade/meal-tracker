@@ -1,4 +1,4 @@
-// common-foods.js — Curated local food data (~610 entries)
+// common-foods.js — Curated local food data (~670 entries)
 //
 // Extracted from api.js to reduce file size. Each entry uses natural serving
 // units (1 cup, 1 slice, etc.) with source: 'common' and a tags string for search.
@@ -19,6 +19,8 @@
 // USDA "without salt" sodium; Butter and Peanut Butter use the salted versions
 // (the US default). Alcoholic drinks are tagged `alcohol` (alcohol's 7 kcal/g
 // isn't in protein/carbs/fat). tests/common-foods.test.js guards these rules.
+
+import { NAMED_DISHES } from './named-dishes.js';
 
 export const COMMON_FOODS = [
 
@@ -251,7 +253,7 @@ export const COMMON_FOODS = [
   { name: 'Pinto Beans (cooked)', servingSize: 1, servingUnit: 'cup (171g)', calories: 245, protein: 15, carbs: 45, fat: 1, fiber: 15.4, saturatedFat: 0.2, source: 'common', tags: 'pinto beans cooked legumes' },
   { name: 'White Beans / Cannellini', servingSize: 1, servingUnit: 'cup (179g)', calories: 255, protein: 17, carbs: 46, fat: 1, fiber: 11.3, source: 'common', tags: 'white beans cannellini cooked legumes' },
   { name: 'Edamame (in pod)', servingSize: 1, servingUnit: 'cup in pod (155g)', calories: 120, protein: 11, carbs: 11, fat: 5, sodium: 13, source: 'common', tags: 'edamame soybeans pod vegetables protein' },
-  { name: 'Hummus', servingSize: 2, servingUnit: 'tbsp (30g)', calories: 71, protein: 2, carbs: 5, fat: 5, sodium: 128, addedSugars: 0, fiber: 1.6, saturatedFat: 0.8, source: 'common', tags: 'hummus chickpeas dip spread' },
+  { name: 'Hummus', servingSize: 2, servingUnit: 'tbsp (30g)', calories: 71, protein: 2, carbs: 5, fat: 5, sodium: 128, addedSugars: 0, fiber: 1.6, saturatedFat: 0.8, source: 'common', tags: 'hummus chickpeas dip spread houmous hommus humus حمص' },
   { name: 'Tofu (firm, cooked)', servingSize: 4, servingUnit: 'oz (113g)', calories: 90, protein: 10, carbs: 2, fat: 5, sodium: 16, saturatedFat: 0.8, source: 'common', tags: 'tofu firm cooked plant protein' },
   { name: 'Tempeh', servingSize: 4, servingUnit: 'oz (113g)', calories: 220, protein: 21, carbs: 10, fat: 13, sodium: 10, saturatedFat: 2.5, source: 'common', tags: 'tempeh fermented soy plant protein' },
 
@@ -308,9 +310,9 @@ export const COMMON_FOODS = [
   { name: 'BLT Sandwich', servingSize: 1, servingUnit: 'sandwich', calories: 390, protein: 14, carbs: 34, fat: 22, sodium: 760, source: 'common', tags: 'blt sandwich bacon lettuce tomato' },
   { name: 'Sushi Roll (8 pieces)', servingSize: 8, servingUnit: 'pieces', calories: 300, protein: 10, carbs: 50, fat: 6, source: 'common', tags: 'sushi roll california maki' },
   { name: 'Beef Chili', servingSize: 1, servingUnit: 'cup (253g)', calories: 290, protein: 22, carbs: 24, fat: 12, sodium: 1000, source: 'common', tags: 'beef chili soup' },
-  { name: 'Spaghetti with Meat Sauce', servingSize: 1, servingUnit: 'cup (252g)', calories: 320, protein: 18, carbs: 38, fat: 10, source: 'common', tags: 'spaghetti meat sauce pasta italian' },
+  { name: 'Spaghetti with Meat Sauce', servingSize: 1, servingUnit: 'cup (252g)', calories: 320, protein: 18, carbs: 38, fat: 10, source: 'common', tags: 'spaghetti meat sauce pasta italian bolognese ragu' },
   { name: 'Chicken Fried Rice', servingSize: 1, servingUnit: 'cup (198g)', calories: 280, protein: 14, carbs: 36, fat: 9, sodium: 830, source: 'common', tags: 'chicken fried rice asian' },
-  { name: 'Pad Thai', servingSize: 1, servingUnit: 'cup (200g)', calories: 310, protein: 16, carbs: 38, fat: 10, sodium: 700, addedSugars: 12, source: 'common', tags: 'pad thai noodles asian' },
+  { name: 'Pad Thai', servingSize: 1, servingUnit: 'cup (200g)', calories: 310, protein: 16, carbs: 38, fat: 10, sodium: 700, addedSugars: 12, source: 'common', tags: 'pad thai noodles asian phad pat ผัดไทย' },
 
   // ── More Vegetables ──
   { name: 'Cabbage (raw)', servingSize: 1, servingUnit: 'cup shredded (89g)', calories: 22, protein: 1, carbs: 5, fat: 0, sodium: 16, fiber: 2.2, saturatedFat: 0, source: 'common', tags: 'cabbage raw vegetables shredded slaw' },
@@ -389,22 +391,22 @@ export const COMMON_FOODS = [
   { name: 'Pasta Salad', servingSize: 1, servingUnit: 'cup (180g)', calories: 270, protein: 7, carbs: 35, fat: 12, source: 'common', tags: 'pasta salad cold lunch' },
 
   // ── International Staples ──
-  { name: 'Naan Bread', servingSize: 1, servingUnit: 'piece (90g)', calories: 262, protein: 9, carbs: 45, fat: 5, sodium: 419, fiber: 2, saturatedFat: 1.3, source: 'common', tags: 'naan bread indian' },
+  { name: 'Naan Bread', servingSize: 1, servingUnit: 'piece (90g)', calories: 262, protein: 9, carbs: 45, fat: 5, sodium: 419, fiber: 2, saturatedFat: 1.3, source: 'common', tags: 'naan bread indian nan' },
   { name: 'Rice Noodles (cooked)', servingSize: 1, servingUnit: 'cup (176g)', calories: 190, protein: 3, carbs: 43, fat: 0, sodium: 33, fiber: 1.8, saturatedFat: 0, source: 'common', tags: 'rice noodles cooked asian thai vietnamese' },
-  { name: 'Udon Noodles (cooked)', servingSize: 1, servingUnit: 'cup (200g)', calories: 210, protein: 7, carbs: 43, fat: 1, source: 'common', tags: 'udon noodles cooked japanese asian' },
-  { name: 'Miso Soup', servingSize: 1, servingUnit: 'cup (240ml)', calories: 35, protein: 2, carbs: 5, fat: 1, sodium: 900, saturatedFat: 0.2, source: 'common', tags: 'miso soup japanese asian' },
-  { name: 'Falafel (fried)', servingSize: 3, servingUnit: 'balls (84g)', calories: 280, protein: 11, carbs: 27, fat: 15, sodium: 247, saturatedFat: 2, source: 'common', tags: 'falafel fried chickpeas middle eastern chickpea' },
-  { name: 'Gyoza / Dumplings (steamed)', servingSize: 4, servingUnit: 'pieces (88g)', calories: 200, protein: 8, carbs: 28, fat: 6, source: 'common', tags: 'gyoza dumplings steamed potstickers asian chinese japanese' },
-  { name: 'Spring Roll (fresh, rice paper)', servingSize: 1, servingUnit: 'roll (75g)', calories: 100, protein: 5, carbs: 17, fat: 2, source: 'common', tags: 'spring roll fresh rice paper vietnamese' },
+  { name: 'Udon Noodles (cooked)', servingSize: 1, servingUnit: 'cup (200g)', calories: 210, protein: 7, carbs: 43, fat: 1, source: 'common', tags: 'udon noodles cooked japanese asian うどん' },
+  { name: 'Miso Soup', servingSize: 1, servingUnit: 'cup (240ml)', calories: 35, protein: 2, carbs: 5, fat: 1, sodium: 900, saturatedFat: 0.2, source: 'common', tags: 'miso soup japanese asian misoshiru 味噌汁' },
+  { name: 'Falafel (fried)', servingSize: 3, servingUnit: 'balls (84g)', calories: 280, protein: 11, carbs: 27, fat: 15, sodium: 247, saturatedFat: 2, source: 'common', tags: 'falafel fried chickpeas middle eastern chickpea felafel فلافل' },
+  { name: 'Gyoza / Dumplings (steamed)', servingSize: 4, servingUnit: 'pieces (88g)', calories: 200, protein: 8, carbs: 28, fat: 6, source: 'common', tags: 'gyoza dumplings steamed potstickers asian chinese japanese jiaozi momo mandu 餃子 饺子 만두' },
+  { name: 'Spring Roll (fresh, rice paper)', servingSize: 1, servingUnit: 'roll (75g)', calories: 100, protein: 5, carbs: 17, fat: 2, source: 'common', tags: 'spring roll fresh rice paper vietnamese goi cuon summer salad gỏi cuốn' },
   { name: 'Egg Roll (fried)', servingSize: 1, servingUnit: 'roll (85g)', calories: 220, protein: 7, carbs: 24, fat: 11, source: 'common', tags: 'egg roll fried chinese asian' },
   { name: 'Basmati Rice (cooked)', servingSize: 1, servingUnit: 'cup (163g)', calories: 210, protein: 4, carbs: 46, fat: 0, sodium: 2, fiber: 0.7, saturatedFat: 0, source: 'common', tags: 'basmati rice cooked indian grain' },
-  { name: 'Chicken Tikka Masala', servingSize: 1, servingUnit: 'cup (244g)', calories: 320, protein: 28, carbs: 12, fat: 18, sodium: 820, source: 'common', tags: 'chicken tikka masala indian curry' },
+  { name: 'Chicken Tikka Masala', servingSize: 1, servingUnit: 'cup (244g)', calories: 320, protein: 28, carbs: 12, fat: 18, sodium: 820, source: 'common', tags: 'chicken tikka masala indian curry masalla' },
   { name: 'Beef Tacos (2)', servingSize: 2, servingUnit: 'tacos', calories: 370, protein: 22, carbs: 34, fat: 16, sodium: 650, source: 'common', tags: 'beef tacos mexican' },
-  { name: 'Shakshuka (2 eggs)', servingSize: 1, servingUnit: 'serving', calories: 220, protein: 13, carbs: 15, fat: 12, source: 'common', tags: 'shakshuka eggs tomato middle eastern' },
-  { name: 'Pho (beef broth & noodles)', servingSize: 1, servingUnit: 'bowl (500ml)', calories: 350, protein: 20, carbs: 45, fat: 8, sodium: 1500, source: 'common', tags: 'pho beef noodle soup vietnamese' },
-  { name: 'Ramen (broth & noodles)', servingSize: 1, servingUnit: 'bowl', calories: 430, protein: 18, carbs: 55, fat: 14, sodium: 1900, source: 'common', tags: 'ramen noodle soup japanese' },
-  { name: 'Bibimbap', servingSize: 1, servingUnit: 'bowl', calories: 490, protein: 24, carbs: 65, fat: 14, sodium: 1000, source: 'common', tags: 'bibimbap korean rice bowl' },
-  { name: 'Chicken Shawarma', servingSize: 1, servingUnit: 'serving (150g)', calories: 320, protein: 28, carbs: 8, fat: 20, sodium: 700, source: 'common', tags: 'chicken shawarma middle eastern wrap' },
+  { name: 'Shakshuka (2 eggs)', servingSize: 1, servingUnit: 'serving', calories: 220, protein: 13, carbs: 15, fat: 12, source: 'common', tags: 'shakshuka eggs tomato middle eastern shakshouka chakchouka شكشوكة' },
+  { name: 'Pho (beef broth & noodles)', servingSize: 1, servingUnit: 'bowl (500ml)', calories: 350, protein: 20, carbs: 45, fat: 8, sodium: 1500, source: 'common', tags: 'pho beef noodle soup vietnamese phở bò bo phở' },
+  { name: 'Ramen (broth & noodles)', servingSize: 1, servingUnit: 'bowl', calories: 430, protein: 18, carbs: 55, fat: 14, sodium: 1900, source: 'common', tags: 'ramen noodle soup japanese ラーメン 拉麺' },
+  { name: 'Bibimbap', servingSize: 1, servingUnit: 'bowl', calories: 490, protein: 24, carbs: 65, fat: 14, sodium: 1000, source: 'common', tags: 'bibimbap korean rice bowl bi bim bap dolsot 비빔밥' },
+  { name: 'Chicken Shawarma', servingSize: 1, servingUnit: 'serving (150g)', calories: 320, protein: 28, carbs: 8, fat: 20, sodium: 700, source: 'common', tags: 'chicken shawarma middle eastern wrap shawerma shwarma shawurma شاورما' },
 
   // ── More Fast Food & Restaurant ──
   { name: 'Beef Burrito', servingSize: 1, servingUnit: 'burrito', calories: 780, protein: 42, carbs: 72, fat: 30, sodium: 1500, source: 'common', tags: 'beef burrito mexican' },
@@ -433,7 +435,7 @@ export const COMMON_FOODS = [
   { name: 'Minestrone Soup', servingSize: 1, servingUnit: 'cup (241g)', calories: 82, protein: 4, carbs: 15, fat: 1, sodium: 900, source: 'common', tags: 'minestrone soup vegetable italian pasta beans' },
   { name: 'French Onion Soup', servingSize: 1, servingUnit: 'cup (245g)', calories: 155, protein: 7, carbs: 21, fat: 5, sodium: 1050, source: 'common', tags: 'french onion soup' },
   { name: 'Clam Chowder (New England)', servingSize: 1, servingUnit: 'cup (245g)', calories: 190, protein: 10, carbs: 18, fat: 8, sodium: 980, source: 'common', tags: 'clam chowder new england soup' },
-  { name: 'Lentil Soup', servingSize: 1, servingUnit: 'cup (248g)', calories: 215, protein: 13, carbs: 36, fat: 3, sodium: 700, source: 'common', tags: 'lentil soup vegetarian legumes dal indian' },
+  { name: 'Lentil Soup', servingSize: 1, servingUnit: 'cup (248g)', calories: 215, protein: 13, carbs: 36, fat: 3, sodium: 700, source: 'common', tags: 'lentil soup vegetarian legumes' },
   { name: 'Chicken Noodle Soup', servingSize: 1, servingUnit: 'cup (241g)', calories: 75, protein: 6, carbs: 9, fat: 2, sodium: 890, saturatedFat: 0.7, source: 'common', tags: 'chicken noodle soup broth' },
   { name: 'Chicken Broth', servingSize: 1, servingUnit: 'cup (240ml)', calories: 14, protein: 1.5, carbs: 1, fat: 0.5, sodium: 890, addedSugars: 0, fiber: 0, saturatedFat: 0, source: 'common', tags: 'chicken broth stock soup carton canned' },
   { name: 'Black Bean Soup', servingSize: 1, servingUnit: 'cup (247g)', calories: 218, protein: 14, carbs: 40, fat: 1, sodium: 1100, source: 'common', tags: 'black bean soup legumes' },
@@ -526,8 +528,8 @@ export const COMMON_FOODS = [
   { name: 'Fish Fillet (battered, fried)', servingSize: 1, servingUnit: 'fillet (91g)', calories: 205, protein: 13, carbs: 15, fat: 11, source: 'common', tags: 'fish fillet battered fried' },
 
   // ── Dips, Spreads & Sauces ──
-  { name: 'Tzatziki', servingSize: 2, servingUnit: 'tbsp (30g)', calories: 30, protein: 2, carbs: 2, fat: 2, sodium: 75, fiber: 0, source: 'common', tags: 'tzatziki greek yogurt cucumber dip' , addedSugars: 1 },
-  { name: 'Baba Ganoush', servingSize: 2, servingUnit: 'tbsp (30g)', calories: 45, protein: 1, carbs: 4, fat: 3, sodium: 90, addedSugars: 0, source: 'common', tags: 'baba ganoush eggplant dip middle eastern' },
+  { name: 'Tzatziki', servingSize: 2, servingUnit: 'tbsp (30g)', calories: 30, protein: 2, carbs: 2, fat: 2, sodium: 75, fiber: 0, source: 'common', tags: 'tzatziki greek yogurt cucumber dip tsatsiki tzaziki' , addedSugars: 1 },
+  { name: 'Baba Ganoush', servingSize: 2, servingUnit: 'tbsp (30g)', calories: 45, protein: 1, carbs: 4, fat: 3, sodium: 90, addedSugars: 0, source: 'common', tags: 'baba ganoush eggplant dip middle eastern ghanoush ganouj ghanouj بابا غنوج' },
   { name: 'Tahini', servingSize: 1, servingUnit: 'tbsp (15g)', calories: 89, protein: 3, carbs: 3, fat: 8, sodium: 17, fiber: 1.4, saturatedFat: 1.1, source: 'common', tags: 'tahini sesame paste spread middle eastern' , addedSugars: 0 },
   { name: 'Pesto', servingSize: 2, servingUnit: 'tbsp (30g)', calories: 160, protein: 3, carbs: 2, fat: 16, sodium: 230, source: 'common', tags: 'pesto basil sauce pasta italian' , addedSugars: 1 },
   { name: 'Marinara Sauce', servingSize: 0.5, servingUnit: 'cup (125g)', calories: 70, protein: 2, carbs: 14, fat: 2, sodium: 460, source: 'common', tags: 'marinara sauce tomato pasta italian' , addedSugars: 3 },
@@ -543,7 +545,7 @@ export const COMMON_FOODS = [
   { name: 'Caprese Salad', servingSize: 1, servingUnit: 'serving (200g)', calories: 250, protein: 14, carbs: 6, fat: 18, sodium: 330, source: 'common', tags: 'caprese salad mozzarella tomato basil italian' , addedSugars: 2 },
   { name: 'Nicoise Salad', servingSize: 1, servingUnit: 'serving', calories: 340, protein: 24, carbs: 22, fat: 16, source: 'common', tags: 'nicoise salad tuna egg french' },
   { name: 'Waldorf Salad', servingSize: 1, servingUnit: 'cup (150g)', calories: 220, protein: 2, carbs: 20, fat: 15, source: 'common', tags: 'waldorf salad apple walnut celery' },
-  { name: 'Tabbouleh', servingSize: 0.5, servingUnit: 'cup (75g)', calories: 95, protein: 2, carbs: 13, fat: 5, source: 'common', tags: 'tabbouleh bulgur parsley middle eastern' },
+  { name: 'Tabbouleh', servingSize: 0.5, servingUnit: 'cup (75g)', calories: 95, protein: 2, carbs: 13, fat: 5, source: 'common', tags: 'tabbouleh bulgur parsley middle eastern tabouli tabouleh tabbouli تبولة' },
   { name: 'Quinoa Salad', servingSize: 1, servingUnit: 'cup (185g)', calories: 285, protein: 10, carbs: 42, fat: 9, source: 'common', tags: 'quinoa salad grain bowl' },
 
   // ── More Restaurant & Takeout ──
@@ -593,7 +595,7 @@ export const COMMON_FOODS = [
   { name: 'Chicken Caesar Salad', servingSize: 1, servingUnit: 'plate (~400g)', calories: 470, protein: 36, carbs: 20, fat: 28, sodium: 1010, source: 'common', tags: 'chicken caesar salad restaurant' },
   { name: 'Vegetable Curry with Rice', servingSize: 1, servingUnit: 'plate (~350g)', calories: 380, protein: 9, carbs: 65, fat: 10, source: 'common', tags: 'vegetable curry rice indian' },
   { name: 'Spaghetti with Marinara', servingSize: 1, servingUnit: 'cup pasta + sauce (280g)', calories: 290, protein: 10, carbs: 56, fat: 4, source: 'common', tags: 'spaghetti marinara pasta tomato' },
-  { name: 'Pad Thai (large plate)', servingSize: 1, servingUnit: 'plate (300g)', calories: 450, protein: 20, carbs: 55, fat: 17, sodium: 1050, addedSugars: 12, source: 'common', tags: 'pad thai noodles restaurant large plate' },
+  { name: 'Pad Thai (large plate)', servingSize: 1, servingUnit: 'plate (300g)', calories: 450, protein: 20, carbs: 55, fat: 17, sodium: 1050, addedSugars: 12, source: 'common', tags: 'pad thai noodles restaurant large plate phad pat ผัดไทย' },
   { name: 'Baby Carrots', servingSize: 1, servingUnit: 'cup (128g)', calories: 53, protein: 1, carbs: 12, fat: 0, fiber: 3.6, saturatedFat: 0, source: 'common', tags: 'baby carrots raw snack vegetable' },
 
   // ── Mexican / Tex-Mex Dishes ──
@@ -613,12 +615,12 @@ export const COMMON_FOODS = [
   { name: 'Pico de Gallo', servingSize: 0.25, servingUnit: 'cup (65g)', calories: 15, protein: 1, carbs: 4, fat: 0, sodium: 115, saturatedFat: 0, source: 'common', tags: 'pico de gallo salsa fresh tomato onion' },
 
   // ── Asian Dishes ──
-  { name: 'General Tso\'s Chicken', servingSize: 1, servingUnit: 'cup (240g)', calories: 430, protein: 22, carbs: 48, fat: 16, sodium: 980, source: 'common', tags: 'general tso chicken chinese takeout fried' },
+  { name: 'General Tso\'s Chicken', servingSize: 1, servingUnit: 'cup (240g)', calories: 430, protein: 22, carbs: 48, fat: 16, sodium: 980, source: 'common', tags: 'general tso chicken chinese takeout fried tsao' },
   { name: 'Orange Chicken', servingSize: 1, servingUnit: 'cup (240g)', calories: 480, protein: 20, carbs: 56, fat: 18, sodium: 820, source: 'common', tags: 'orange chicken chinese takeout fried panda express' },
-  { name: 'Kung Pao Chicken', servingSize: 1, servingUnit: 'cup (240g)', calories: 410, protein: 26, carbs: 30, fat: 20, sodium: 980, source: 'common', tags: 'kung pao chicken chinese takeout peanuts' },
+  { name: 'Kung Pao Chicken', servingSize: 1, servingUnit: 'cup (240g)', calories: 410, protein: 26, carbs: 30, fat: 20, sodium: 980, source: 'common', tags: 'kung pao chicken chinese takeout peanuts gong bao kungpao 宫保鸡丁 宮保雞丁' },
   { name: 'Beef & Broccoli', servingSize: 1, servingUnit: 'cup (240g)', calories: 340, protein: 28, carbs: 18, fat: 17, sodium: 1050, source: 'common', tags: 'beef broccoli chinese takeout stir fry' },
-  { name: 'Lo Mein (chicken)', servingSize: 1, servingUnit: 'cup (220g)', calories: 320, protein: 18, carbs: 40, fat: 9, sodium: 900, source: 'common', tags: 'lo mein chicken noodles chinese takeout' },
-  { name: 'Chow Mein', servingSize: 1, servingUnit: 'cup (220g)', calories: 290, protein: 12, carbs: 38, fat: 10, sodium: 830, source: 'common', tags: 'chow mein noodles chinese takeout' , addedSugars: 3 },
+  { name: 'Lo Mein (chicken)', servingSize: 1, servingUnit: 'cup (220g)', calories: 320, protein: 18, carbs: 40, fat: 9, sodium: 900, source: 'common', tags: 'lo mein chicken noodles chinese takeout 捞面 撈麵' },
+  { name: 'Chow Mein', servingSize: 1, servingUnit: 'cup (220g)', calories: 290, protein: 12, carbs: 38, fat: 10, sodium: 830, source: 'common', tags: 'chow mein noodles chinese takeout 炒面 炒麵' , addedSugars: 3 },
   { name: 'Sweet & Sour Chicken', servingSize: 1, servingUnit: 'cup (240g)', calories: 440, protein: 20, carbs: 58, fat: 14, sodium: 600, source: 'common', tags: 'sweet sour chicken chinese takeout fried' },
   { name: 'Teriyaki Chicken (bowl)', servingSize: 1, servingUnit: 'bowl (380g)', calories: 480, protein: 38, carbs: 55, fat: 10, sodium: 1400, source: 'common', tags: 'teriyaki chicken bowl japanese rice' },
   { name: 'Teriyaki Salmon', servingSize: 1, servingUnit: 'fillet + sauce (200g)', calories: 370, protein: 40, carbs: 18, fat: 14, sodium: 700, source: 'common', tags: 'teriyaki salmon japanese grilled fish' },
@@ -626,12 +628,12 @@ export const COMMON_FOODS = [
   { name: 'Spicy Tuna Roll (8 pcs)', servingSize: 8, servingUnit: 'pieces', calories: 290, protein: 14, carbs: 38, fat: 8, source: 'common', tags: 'spicy tuna roll sushi' },
   { name: 'Sashimi (6 pcs)', servingSize: 6, servingUnit: 'pieces (~120g)', calories: 160, protein: 28, carbs: 0, fat: 5, fiber: 0, source: 'common', tags: 'sashimi sushi raw fish tuna salmon japanese' },
   { name: 'Spring Rolls (fried, 2)', servingSize: 2, servingUnit: 'rolls (~120g)', calories: 280, protein: 8, carbs: 32, fat: 14, source: 'common', tags: 'spring rolls fried chinese appetizer' },
-  { name: 'Butter Chicken', servingSize: 1, servingUnit: 'cup (240g)', calories: 390, protein: 28, carbs: 16, fat: 22, sodium: 830, source: 'common', tags: 'butter chicken indian curry creamy' },
-  { name: 'Saag Paneer', servingSize: 1, servingUnit: 'cup (240g)', calories: 280, protein: 14, carbs: 12, fat: 20, source: 'common', tags: 'saag paneer spinach cheese indian curry' },
-  { name: 'Fried Dumplings (6)', servingSize: 6, servingUnit: 'pieces (~180g)', calories: 380, protein: 14, carbs: 38, fat: 18, source: 'common', tags: 'fried dumplings potstickers pan chinese' },
+  { name: 'Butter Chicken', servingSize: 1, servingUnit: 'cup (240g)', calories: 390, protein: 28, carbs: 16, fat: 22, sodium: 830, source: 'common', tags: 'butter chicken indian curry creamy murgh makhani' },
+  { name: 'Saag Paneer', servingSize: 1, servingUnit: 'cup (240g)', calories: 280, protein: 14, carbs: 12, fat: 20, source: 'common', tags: 'saag paneer spinach cheese indian curry palak sag' },
+  { name: 'Fried Dumplings (6)', servingSize: 6, servingUnit: 'pieces (~180g)', calories: 380, protein: 14, carbs: 38, fat: 18, source: 'common', tags: 'fried dumplings potstickers pan chinese jiaozi guotie mandu 鍋貼 锅贴' },
 
   // ── American Comfort / Casual Dining ──
-  { name: 'Chicken Parmesan', servingSize: 1, servingUnit: 'plate (~350g)', calories: 620, protein: 48, carbs: 42, fat: 28, sodium: 1300, source: 'common', tags: 'chicken parmesan parm italian american breaded' },
+  { name: 'Chicken Parmesan', servingSize: 1, servingUnit: 'plate (~350g)', calories: 620, protein: 48, carbs: 42, fat: 28, sodium: 1300, source: 'common', tags: 'chicken parmesan parm italian american breaded parmigiana' },
   { name: 'BBQ Chicken (half bird)', servingSize: 0.5, servingUnit: 'chicken (~300g)', calories: 580, protein: 62, carbs: 12, fat: 30, sodium: 1200, source: 'common', tags: 'bbq chicken barbecue grilled half' },
   { name: 'BBQ Ribs (half rack)', servingSize: 0.5, servingUnit: 'rack (~340g)', calories: 730, protein: 52, carbs: 16, fat: 50, sodium: 1400, saturatedFat: 18, source: 'common', tags: 'bbq ribs pork barbecue half rack' },
   { name: 'Pulled Pork (sandwich)', servingSize: 1, servingUnit: 'sandwich (~300g)', calories: 540, protein: 32, carbs: 52, fat: 20, sodium: 1050, source: 'common', tags: 'pulled pork sandwich bbq barbecue bun' },
@@ -674,14 +676,17 @@ export const COMMON_FOODS = [
   { name: 'Broccoli Cheddar Soup', servingSize: 1, servingUnit: 'cup (248g)', calories: 240, protein: 9, carbs: 18, fat: 15, sodium: 970, source: 'common', tags: 'broccoli cheddar soup cheese panera' },
 
   // ── Persian Dishes ──
-  { name: 'Ghormeh Sabzi', servingSize: 1, servingUnit: 'cup (250g)', calories: 320, protein: 25, carbs: 23, fat: 15, source: 'common', tags: 'ghormeh sabzi persian herb stew kidney bean' },
-  { name: 'Fesenjan (Pomegranate Walnut Stew)', servingSize: 1.5, servingUnit: 'cups (350g)', calories: 450, protein: 28, carbs: 24, fat: 30, source: 'common', tags: 'fesenjan pomegranate walnut persian stew chicken duck' },
-  { name: 'Tahdig (Crispy Rice)', servingSize: 1.5, servingUnit: 'cups (300g)', calories: 330, protein: 5, carbs: 48, fat: 11, source: 'common', tags: 'tahdig crispy rice persian bottom crust' },
-  { name: 'Zereshk Polo (Barberry Rice)', servingSize: 1, servingUnit: 'cup (210g)', calories: 420, protein: 12, carbs: 53, fat: 16, source: 'common', tags: 'zereshk polo barberry rice persian saffron' },
-  { name: 'Ash Reshteh (Persian Noodle Soup)', servingSize: 1.5, servingUnit: 'cups (350g)', calories: 400, protein: 12, carbs: 52, fat: 12, source: 'common', tags: 'ash reshteh persian noodle soup herbs kidney bean' },
-  { name: 'Kabab Koobideh', servingSize: 2, servingUnit: 'skewers (150g)', calories: 380, protein: 42, carbs: 2, fat: 20, source: 'common', tags: 'kabab koobideh persian kebab ground lamb beef' },
-  { name: 'Loubia Polo (Bean Rice)', servingSize: 1.5, servingUnit: 'cups (330g)', calories: 420, protein: 18, carbs: 52, fat: 15, source: 'common', tags: 'loubia polo persian bean rice kidney' },
-  { name: 'Khoresht Gharch (Mushroom Stew)', servingSize: 1.5, servingUnit: 'cups (350g)', calories: 300, protein: 9, carbs: 35, fat: 13, source: 'common', tags: 'khoresht gharch persian mushroom stew herb' },
+  { name: 'Ghormeh Sabzi', servingSize: 1, servingUnit: 'cup (250g)', calories: 320, protein: 25, carbs: 23, fat: 15, source: 'common', tags: 'ghormeh sabzi persian herb stew kidney bean gormeh ghorme qormeh qorme khoresh قورمه سبزی' },
+  { name: 'Fesenjan (Pomegranate Walnut Stew)', servingSize: 1.5, servingUnit: 'cups (350g)', calories: 450, protein: 28, carbs: 24, fat: 30, source: 'common', tags: 'fesenjan pomegranate walnut persian stew chicken duck fesenjoon fesenjun khoresh فسنجان فسنجون' },
+  { name: 'Tahdig (Crispy Rice)', servingSize: 1.5, servingUnit: 'cups (300g)', calories: 330, protein: 5, carbs: 48, fat: 11, source: 'common', tags: 'tahdig crispy rice persian bottom crust tadig tahdeeg ته دیگ' },
+  { name: 'Zereshk Polo (Barberry Rice)', servingSize: 1, servingUnit: 'cup (210g)', calories: 420, protein: 12, carbs: 53, fat: 16, source: 'common', tags: 'zereshk polo barberry rice persian saffron polow morgh زرشک پلو' },
+  { name: 'Ash Reshteh (Persian Noodle Soup)', servingSize: 1.5, servingUnit: 'cups (350g)', calories: 400, protein: 12, carbs: 52, fat: 12, source: 'common', tags: 'ash reshteh persian noodle soup herbs kidney bean aash asheh آش رشته' },
+  { name: 'Kabab Koobideh', servingSize: 2, servingUnit: 'skewers (150g)', calories: 380, protein: 42, carbs: 2, fat: 20, source: 'common', tags: 'kabab koobideh persian kebab ground lamb beef kubideh kobideh kabob کباب کوبیده' },
+  { name: 'Loubia Polo (Bean Rice)', servingSize: 1.5, servingUnit: 'cups (330g)', calories: 420, protein: 18, carbs: 52, fat: 15, source: 'common', tags: 'loubia polo persian bean rice kidney lubia loobia polow لوبیا پلو' },
+  { name: 'Khoresht Gharch (Mushroom Stew)', servingSize: 1.5, servingUnit: 'cups (350g)', calories: 300, protein: 9, carbs: 35, fat: 13, source: 'common', tags: 'khoresht gharch persian mushroom stew herb khoresh qarch خورشت قارچ' },
+
+  // ── Dishes by Their Own Names ── (js/named-dishes.js)
+  ...NAMED_DISHES,
 
   // ── PCC Hot Bar ──
   // From PCC Deli nutrition panels (per ¼ lb, which is how PCC labels hot bar

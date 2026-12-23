@@ -1,6 +1,8 @@
 // api.js — Nutrition API integration (USDA FoodData Central + Open Food Facts)
 import { COMMON_FOODS } from './common-foods.js';
+import { NAMED_DISHES } from './named-dishes.js';
 import { logError } from './errorlog.js';
+import { textKey, matchKey, startsWord } from './text-key.js';
 
 const USDA_BASE = 'https://api.nal.usda.gov/fdc/v1';
 const OFF_BASE = 'https://world.openfoodfacts.org'; // production API (CORS-enabled); the .net staging box 502s
@@ -121,16 +123,9 @@ function extractSodiumMgFromOFF(nutriments, suffix) {
 }
 
 
-// Canonical dedup key for a food name: lowercase, strip accents, collapse
-// punctuation/whitespace — so "Coca-Cola", "coca cola " and "Coca‑Cola" merge.
-export function normalizeFoodKey(name) {
-  return String(name || '')
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
+// Canonical dedup key for a food name: lowercase, accents and punctuation dropped —
+// so "Coca-Cola", "coca cola " and "Coca‑Cola" merge. Keeps every alphabet.
+export const normalizeFoodKey = textKey;
 
 // ── Match strength ──
 // Local search (COMMON_FOODS, My Foods, history) already requires every typed word,
@@ -141,8 +136,6 @@ export function normalizeFoodKey(name) {
 // and moves "Look it up with AI" up when nothing is strong.
 const MATCH_STOPWORDS = new Set(['a', 'an', 'the', 'of', 'with', 'and', 'in', 'on', 'w', 'for', 'my', 'some']);
 
-const matchKey = (s) => normalizeFoodKey(String(s || '').replace(/['’]/g, ''));
-
 export function queryTokens(query) {
   return matchKey(query).split(' ').filter(w => w && !MATCH_STOPWORDS.has(w));
 }
@@ -150,12 +143,12 @@ export function queryTokens(query) {
 export function isStrongMatch(query, food) {
   const tokens = queryTokens(query);
   if (!tokens.length) return true;
-  const words = matchKey(`${food && food.name} ${(food && food.brand) || ''}`).split(' ').filter(Boolean);
+  const words = matchKey(`${food && food.name} ${(food && food.brand) || ''}`);
   return tokens.every((t) => {
     const stems = [t];
     if (t.length > 3 && t.endsWith('es')) stems.push(t.slice(0, -2));
     if (t.length > 3 && t.endsWith('s')) stems.push(t.slice(0, -1));
-    return words.some(w => stems.some(s => w.startsWith(s)));
+    return stems.some(s => startsWord(words, s));
   });
 }
 
@@ -167,12 +160,28 @@ export function partitionByMatch(query, foods) {
   return { strong, loose };
 }
 
+// What each COMMON_FOODS entry is searched by: its name plus its tags, which carry
+// other spellings and the name in its own script ("krapow", "kra pao", "ผัดกะเพรา").
+let commonIndex = null;
+
+// Every meaningful typed word has to appear. Foods where each word STARTS a word come
+// first; a match inside a word ("melon" in "watermelon") still counts, after them —
+// so "mole" opens on Chicken Mole, not guacamole.
 export function searchCommonFoods(query) {
-  const queryLower = query.toLowerCase();
-  const queryWords = queryLower.split(/\s+/);
-  return COMMON_FOODS
-    .filter(f => queryWords.every(w => f.tags.includes(w) || f.name.toLowerCase().includes(w)))
-    .map(({ tags, ...food }) => food);
+  const tokens = queryTokens(query);
+  if (!tokens.length) return [];
+  const exactKey = matchKey(query);
+  if (!commonIndex) commonIndex = COMMON_FOODS.map(f => matchKey(`${f.name} ${f.tags}`));
+  const exact = [];
+  const whole = [];
+  const inside = [];
+  COMMON_FOODS.forEach(({ tags, ...food }, i) => {
+    const key = commonIndex[i];
+    if (matchKey(food.name) === exactKey) exact.push(food);
+    else if (tokens.every(t => startsWord(key, t))) whole.push(food);
+    else if (tokens.every(t => key.includes(t))) inside.push(food);
+  });
+  return [...exact, ...whole, ...inside];
 }
 
 // Look up a food in COMMON_FOODS by exact name match (case-insensitive)
@@ -188,16 +197,19 @@ export function getCommonFood(foodName) {
 // shares vocabulary with the food's name (a rough category match), cuts
 // sodium meaningfully, and has comparable-or-better protein — the trap this
 // guards against is a salty high-protein convenience food. Returns null
-// (never a forced/bad suggestion) when nothing clean turns up.
+// (never a forced/bad suggestion) when nothing clean turns up. Named dishes sit it out:
+// sharing the word "rice" or "with" doesn't make a croissant a swap for pozole.
+const namedDishes = new Set(NAMED_DISHES.map(f => f.name));
+
 export function findLowerSodiumSwap(food) {
-  if (!food || food.sodium == null || food.sodium <= 0) return null;
+  if (!food || food.sodium == null || food.sodium <= 0 || namedDishes.has(food.name)) return null;
   const nameWords = normalizeFoodKey(food.name).split(' ').filter(w => w.length > 2);
   if (nameWords.length === 0) return null;
 
   let best = null;
   let bestScore = 0;
   for (const candidate of COMMON_FOODS) {
-    if (candidate.sodium == null) continue;
+    if (candidate.sodium == null || namedDishes.has(candidate.name)) continue;
     if (candidate.name.toLowerCase() === food.name.toLowerCase()) continue;
     if (candidate.sodium >= food.sodium * 0.7) continue; // want a meaningful cut, not marginal
     if ((candidate.protein || 0) < (food.protein || 0) * 0.85) continue; // comparable-or-better protein

@@ -10,6 +10,7 @@ import { initSW } from './sw-manager.js';
 import * as usage from './usage.js';
 import { initGestures } from './gestures.js';
 import { initErrorLog, logError, setErrorSink, flushErrors } from './errorlog.js';
+import { isSearchable } from './text-key.js';
 import { lookupFoodText, lookupFoodPhoto, findCachedAnswers, fillMissingNutrients, missingNutrients, AiLookupError, MAX_HINT as AI_MAX_HINT } from './ai-lookup.js';
 
 // Always-on error log (no personal data) + opt-in usage recording. The Firestore
@@ -1592,7 +1593,7 @@ function openAddFoodModal(mealType, opts = {}) {
 
   const doSearch = debounce((query) => {
     ++cacheToken;
-    if (query.length < 3) {
+    if (!isSearchable(query)) {
       ++apiSearchToken;
       resultsList.innerHTML = '';
       state.results = [];
@@ -1978,7 +1979,7 @@ function openAddFoodModal(mealType, opts = {}) {
       renderSavedMealsSection();
       // keep any matching search results in sync
       state.savedMeals = state.savedMeals.filter(m => m.myFoodId !== meal.myFoodId);
-      if (searchInput.value.trim().length >= 3) renderResults();
+      if (isSearchable(searchInput.value)) renderResults();
     })));
   }
   renderSavedMealsSection();
@@ -3060,9 +3061,30 @@ function buildAiEditor(item, onChange) {
   return { el: ui.el('div', { className: 'ai-fields' }, cells), read };
 }
 
-// "1 cup · from traderjoes.com · high confidence"
+// The name, editable: the AI can miss what a dish is really called. Grows to fit long
+// names. read() falls back to the AI's name if it's been emptied.
+function buildAiNameField(item, onChange) {
+  const input = ui.el('textarea', {
+    className: 'ai-name__input',
+    rows: '1',
+    maxlength: '120',
+    placeholder: item.name,
+    'aria-label': 'Name',
+    'data-usage-el': 'ai-name',
+  });
+  input.value = item.name;
+  const read = () => input.value.replace(/\s+/g, ' ').trim() || item.name;
+  const fit = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 2}px`; };
+  input.addEventListener('input', () => { fit(); if (onChange) onChange(read()); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
+  requestAnimationFrame(fit);
+  return { input, read, fit };
+}
+
+// "Trader Joe's · 1 cup · from traderjoes.com · high confidence"
 function aiMetaLine(item) {
-  const parts = [ui.formatServing(item) || '1 serving'];
+  const serving = ui.formatServing(item) || '1 serving';
+  const parts = [item.brand ? `${item.brand} · ${serving}` : serving];
   const meta = ui.el('div', { className: 'ai-meta' });
   meta.appendChild(document.createTextNode(parts[0]));
   const sep = () => meta.appendChild(document.createTextNode(' · '));
@@ -3084,9 +3106,9 @@ function aiMetaLine(item) {
   return meta;
 }
 
-function aiFoodFromItem(item, vals, servings) {
+function aiFoodFromItem(item, name, vals, servings) {
   const food = {
-    name: item.name,
+    name,
     ...(item.brand ? { brand: item.brand } : {}),
     servingSize: item.servingSize,
     servingUnit: item.servingUnit,
@@ -3166,8 +3188,13 @@ function showAiReview(items, { mode, mealType, query, onBack, cached = false, ca
       confirmFor = null; dupNote.textContent = ''; dupNote.classList.remove('is-warn');
     });
 
-    const label = item.brand ? `${item.name} (${item.brand})` : item.name;
-    wrap.appendChild(ui.el('h3', { className: 'ai-review__name' }, [label, aiPill()]));
+    const nameField = buildAiNameField(item, () => {
+      confirmFor = null; dupNote.textContent = ''; dupNote.classList.remove('is-warn');
+    });
+    wrap.appendChild(ui.el('label', { className: 'ai-name' }, [
+      ui.el('span', { className: 'ai-field__label' }, ['Name', aiPill()]),
+      nameField.input,
+    ]));
     wrap.appendChild(aiMetaLine(item));
     if (cached && mode === 'text' && query) wrap.appendChild(aiCachedLine(mealType, query, cachedAt));
     if (item.note) wrap.appendChild(ui.el('p', { className: 'ai-note', textContent: item.note }));
@@ -3189,7 +3216,7 @@ function showAiReview(items, { mode, mealType, query, onBack, cached = false, ca
         type: 'button',
         textContent: `Add to ${mealLabel}`,
         onClick: () => {
-          const food = aiFoodFromItem(item, editor.read(), servings);
+          const food = aiFoodFromItem(item, nameField.read(), editor.read(), servings);
           let toastMsg = null;
           if (saveBox.checked) {
             const key = food.name.trim().toLowerCase();
@@ -3240,10 +3267,16 @@ function showAiReview(items, { mode, mealType, query, onBack, cached = false, ca
       onInput: (e) => { r.servings = parseFloat(e.target.value) > 0 ? parseFloat(e.target.value) : 1; refreshRow(); },
     });
     r.editor = editor;
+    const nameEl = ui.el('span', { className: 'analyze-item-name', textContent: r.item.name });
+    r.nameField = buildAiNameField(r.item, (name) => { nameEl.textContent = name; });
     function refreshRow() { macroEl.textContent = aiMacroText(editor.read(), r.servings); }
     refreshRow();
 
     const detail = ui.el('div', { className: 'ai-item__detail hidden' }, [
+      ui.el('label', { className: 'ai-name' }, [
+        ui.el('span', { className: 'ai-field__label', textContent: 'Name' }),
+        r.nameField.input,
+      ]),
       editor.el,
       ui.el('div', { className: 'serving-input-row' }, [ui.el('label', { textContent: 'Servings:' }), servingsInput]),
     ]);
@@ -3255,6 +3288,7 @@ function showAiReview(items, { mode, mealType, query, onBack, cached = false, ca
       onClick: () => {
         r.open = !r.open;
         detail.classList.toggle('hidden', !r.open);
+        if (r.open) r.nameField.fit(); // it had no size while hidden
         toggle.textContent = r.open ? 'Done' : 'Edit';
         toggle.setAttribute('aria-expanded', String(r.open));
       },
@@ -3268,7 +3302,7 @@ function showAiReview(items, { mode, mealType, query, onBack, cached = false, ca
       ui.el('div', { className: 'analyze-item' }, [
         box,
         ui.el('div', { className: 'analyze-item-info' }, [
-          ui.el('span', { className: 'analyze-item-name', textContent: r.item.name }),
+          nameEl,
           ui.el('span', { className: 'analyze-item-portion', textContent: `est. ${ui.formatServing(r.item) || '1 serving'} · ${r.item.confidence} confidence` }),
           macroEl,
         ]),
@@ -3284,7 +3318,7 @@ function showAiReview(items, { mode, mealType, query, onBack, cached = false, ca
   addBtn.addEventListener('click', () => {
     const chosen = rows.filter(r => r.checked);
     if (!chosen.length) { showToast('No items selected'); return; }
-    chosen.forEach(r => logFoodToDay(mealType, aiFoodFromItem(r.item, r.editor.read(), r.servings), via, 'ai'));
+    chosen.forEach(r => logFoodToDay(mealType, aiFoodFromItem(r.item, r.nameField.read(), r.editor.read(), r.servings), via, 'ai'));
     finish(chosen.length);
   });
   addBtn.setAttribute('data-tappable', '');

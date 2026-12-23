@@ -135,6 +135,35 @@ describe('request params', () => {
   });
 });
 
+describe('dish naming', () => {
+  const p = ai.SYSTEM_PROMPT;
+  const nameField = ai.REPORT_NUTRITION_TOOL.input_schema.properties.items.items.properties.name.description;
+  test('the prompt asks for the dish’s own name, then a plain description', () => {
+    assert.match(p, /Naming \(the name field\)/);
+    assert.match(p, /"Pad Krapow \(Thai basil chicken with rice\)"/);
+    assert.match(nameField, /own name/);
+    assert.match(nameField, /Pad Krapow \(Thai basil chicken with rice\)/);
+  });
+  test('a name the user gave wins; an unsure name is never guessed', () => {
+    assert.match(p, /If the user named the dish, theirs is the name to use/);
+    assert.match(p, /Never guess a name/);
+    assert.match(p, /plain description as the name/);
+  });
+  test('a real name with accents or its own script survives normalizing', () => {
+    const [a, b] = ai.normalizeItems({ items: [
+      { name: 'Bánh Mì (Vietnamese pork sandwich)', calories: 570 },
+      { name: 'ผัดกะเพรา', calories: 555 },
+    ] });
+    assert.equal(a.name, 'Bánh Mì (Vietnamese pork sandwich)');
+    assert.equal(b.name, 'ผัดกะเพรา');
+  });
+  test('saved answers: words in another alphabet are part of the key', () => {
+    assert.notEqual(ai.cacheKey('ผัดกะเพรา chicken'), ai.cacheKey('chicken'));
+    assert.notEqual(ai.cacheKey('ผัดกะเพรา'), ai.cacheKey('비빔밥'));
+    assert.equal(ai.cacheKey('Phở'), 'pho');
+  });
+});
+
 describe('classifyResponse', () => {
   const call = { type: 'tool_use', id: 't1', name: 'report_nutrition', input: { items: [] } };
   test('report_nutrition call → items', () => {
