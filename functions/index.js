@@ -12,11 +12,14 @@ const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 const Anthropic = require('@anthropic-ai/sdk');
 const ai = require('./lib/ai-lookup');
+const account = require('./lib/account');
 
 initializeApp();
 const db = getFirestore();
 
 const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY');
+
+const ALLOWED_ORIGINS = ['https://princenightshade.github.io', 'http://localhost:3000'];
 
 // ── aiFoodLookup ────────────────────────────────────────────────────────────
 //
@@ -35,7 +38,8 @@ const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY');
 //
 // Calls Claude (Sonnet 5.5) with the web search server tool; the answer arrives
 // as a strict `report_nutrition` tool call that we only read, never execute.
-// Per-user daily cap (aiQuota/{uid}) keeps cost bounded. Pure logic
+// Two daily caps keep cost bounded: per user (aiQuota/{uid}) and across every
+// account (aiUsage/{date}). Pure logic
 // lives in lib/ai-lookup.js (unit-tested); this file is the I/O around it.
 
 const LOOKUP_DEADLINE_MS = 100 * 1000; // stay under the 120s function timeout
@@ -46,21 +50,30 @@ const LOOKUP_DEADLINE_MS = 100 * 1000; // stay under the 120s function timeout
 // top-level collection, so only this function (Admin SDK) can touch it.
 const quotaRef = (uid) => db.collection('aiQuota').doc(uid);
 
+// Everyone's lookups for one day, same shape as a user's quota doc.
+const globalRef = (today) => db.collection('aiUsage').doc(today);
+
 async function reserveLookup(uid, today) {
-  const ref = quotaRef(uid);
-  return db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const { allowed, doc } = ai.reserveQuota(snap.exists ? snap.data() : undefined, today);
-    if (allowed) tx.set(ref, doc);
-    return allowed;
+  const r = await db.runTransaction(async (tx) => {
+    const [u, g] = await tx.getAll(quotaRef(uid), globalRef(today));
+    const res = ai.reserveBoth(u.data(), g.data(), today);
+    if (res.allowed) {
+      tx.set(quotaRef(uid), res.user);
+      tx.set(globalRef(today), res.global);
+    }
+    return res;
   });
+  // The log-based alert (functions/README.md) matches the text "AI GLOBAL CAP".
+  if (r.warn) console.error(`AI GLOBAL CAP: 80% of today's ${ai.GLOBAL_DAILY_CAP} lookups used`);
+  if (r.reason === 'global') console.error(`AI GLOBAL CAP: reached, lookups paused until tomorrow`);
+  return r;
 }
 
 async function recordUsage(uid, today, usage, refund) {
-  const ref = quotaRef(uid);
   await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    tx.set(ref, ai.addQuotaUsage(snap.exists ? snap.data() : undefined, today, usage, { refund }));
+    const [u, g] = await tx.getAll(quotaRef(uid), globalRef(today));
+    tx.set(quotaRef(uid), ai.addQuotaUsage(u.data(), today, usage, { refund }));
+    tx.set(globalRef(today), ai.addQuotaUsage(g.data(), today, usage, { refund }));
   });
 }
 
@@ -152,7 +165,7 @@ exports.aiFoodLookup = onRequest(
   {
     region: 'us-central1',
     secrets: [ANTHROPIC_API_KEY],
-    cors: ['https://princenightshade.github.io', 'http://localhost:3000'],
+    cors: ALLOWED_ORIGINS,
     timeoutSeconds: 120,
     memory: '512MiB',
     maxInstances: 3,
@@ -198,13 +211,16 @@ exports.aiFoodLookup = onRequest(
       }
     }
 
-    // 3) Quota — reserve one lookup (refunded if the model call fails).
+    // 3) Quota — reserve one lookup (refunded only if the failure cost nothing).
     const today = ai.quotaDate();
     try {
-      if (!(await reserveLookup(uid, today))) {
+      const slot = await reserveLookup(uid, today);
+      if (!slot.allowed) {
         return res.status(429).json({
           error: 'quota',
-          message: `You've used today's ${ai.DAILY_CAP} AI lookups. They reset at midnight Pacific.`,
+          message: slot.reason === 'user'
+            ? `You've used today's ${ai.DAILY_CAP} AI lookups. They reset at midnight Pacific.`
+            : 'AI lookup is resting for today. Search and manual entry still work; it is back after midnight Pacific.',
         });
       }
     } catch (e) {
@@ -226,7 +242,7 @@ exports.aiFoodLookup = onRequest(
 
     const failed = !outcome.items;
     try {
-      await recordUsage(uid, today, usage, failed);
+      await recordUsage(uid, today, usage, ai.shouldRefund(failed, usage));
     } catch (e) {
       console.error('aiFoodLookup usage write failed', e);
     }
@@ -244,5 +260,40 @@ exports.aiFoodLookup = onRequest(
       await writeCache(CACHE, cacheKey, ai.buildCacheDoc(input.query, outcome.items, outcome.model));
     }
     return res.json({ items: outcome.items, model: outcome.model, cached: false });
+  }
+);
+
+// ── deleteAccount ───────────────────────────────────────────────────────────
+//
+// POST { confirm:'DELETE' }, Authorization: Bearer <fresh Firebase ID token>
+//   → { deleted:true }
+// Permanently erases the caller's own data and sign-in. The uid comes only from
+// the verified token, never from the request, so nobody can delete someone else.
+// The sign-in must be minutes old (the app asks the user to sign in again), so a
+// borrowed unlocked phone or a stolen old token isn't enough.
+
+exports.deleteAccount = onRequest(
+  { region: 'us-central1', cors: ALLOWED_ORIGINS, timeoutSeconds: 120, memory: '256MiB', maxInstances: 2 },
+  async (req, res) => {
+    if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
+    const m = /^Bearer (.+)$/.exec(req.get('Authorization') || '');
+    let token;
+    try {
+      token = m && await getAuth().verifyIdToken(m[1], true); // true = also reject revoked sign-ins
+    } catch (e) { token = null; }
+    if (!token) return res.status(401).json({ error: 'unauthorized', message: 'Sign in again to delete your account.' });
+    if (!account.isRecentSignIn(token)) {
+      return res.status(401).json({ error: 'stale_sign_in', message: 'For your safety, sign in again to delete your account.' });
+    }
+    if (!req.body || req.body.confirm !== 'DELETE') {
+      return res.status(400).json({ error: 'bad_request', message: 'Deletion was not confirmed.' });
+    }
+    try {
+      await account.deleteAccountData({ db, auth: getAuth(), uid: token.uid });
+      return res.json({ deleted: true });
+    } catch (e) {
+      console.error('ACCOUNT DELETION FAILED', e && e.code, e && e.message);
+      return res.status(500).json({ error: 'delete_failed', message: 'Something went wrong and your account may not be fully deleted. Please try again.' });
+    }
   }
 );

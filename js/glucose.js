@@ -16,7 +16,12 @@
 //   3. VERDICT: per food, across all history. Below MIN_PAIRS credited meals the
 //      food is "learning" and the app stays quiet. At MIN_PAIRS or more, a food
 //      over target in ≥ 75% of them "runs high"; in range in ≥ 75% "keeps you in
-//      range"; anything else is "mixed" (no claim either way).
+//      range"; anything else is "mixed" (no claim either way). A food followed by
+//      even one LOW reading is never called in-range.
+//
+// SAFETY: "in range" means between LOW and the target. A low reading is never
+// shown as good, and lows / very high readings carry a "contact your care team"
+// message (guidanceFor). The app reports patterns; it never tells her what to eat.
 //
 // Framing guardrail: these are patterns in her own log, never medical advice;
 // targets come from her care team (goals.glucoseFasting / glucosePostMeal).
@@ -39,6 +44,13 @@ const PAIR_MAX_MS = 4 * 60 * 60 * 1000;
 
 export const DEFAULT_TARGETS = { fasting: 95, postMeal: 140, window: 1 };
 
+// Standard hypoglycemia cut-offs (mg/dL): under 70 is low, under 54 is serious.
+// VERY_HIGH is a conservative "call today" line, not a diagnosis. All three need
+// a GDM dietitian's sign-off before an App Store launch.
+export const LOW = 70;
+export const VERY_LOW = 54;
+export const VERY_HIGH = 200;
+
 export function typeLabel(type) {
   return TYPE_LABELS[type] || type;
 }
@@ -57,10 +69,52 @@ export function targetFor(reading, targets = DEFAULT_TARGETS) {
   return reading.type === 'fasting' ? targets.fasting : targets.postMeal;
 }
 
-// Strictly under the target is in range (the UI prints "< 140"); a reading
-// exactly at the limit counts as above — the conservative direction.
+export function isLow(reading) {
+  return reading.value < LOW;
+}
+
+// A reading exactly at the limit counts as above — the conservative direction.
+export function isHigh(reading, targets = DEFAULT_TARGETS) {
+  return !isLow(reading) && reading.value >= targetFor(reading, targets);
+}
+
+// In range = not low and strictly under the target (the UI prints "< 140").
 export function isInRange(reading, targets = DEFAULT_TARGETS) {
-  return reading.value < targetFor(reading, targets);
+  return !isLow(reading) && !isHigh(reading, targets);
+}
+
+// 'low' | 'good' | 'high' — one word every view styles from.
+export function statusOf(reading, targets = DEFAULT_TARGETS) {
+  return isLow(reading) ? 'low' : isHigh(reading, targets) ? 'high' : 'good';
+}
+
+// What to say about a reading that needs action, or null. Never names a food or
+// a dose: it points her to her own care team's plan.
+export function guidanceFor(reading) {
+  const v = reading.value;
+  if (!(v > 0)) return null;
+  if (v < VERY_LOW) {
+    return {
+      level: 'urgent',
+      headline: `${v} is very low.`,
+      body: 'Treat it now the way your care team showed you, check again in 15 minutes, and call them. If you feel faint or confused, or can\u2019t keep food down, get emergency help.',
+    };
+  }
+  if (v < LOW) {
+    return {
+      level: 'low',
+      headline: `${v} is low.`,
+      body: 'Follow your care team\u2019s plan for low blood sugar and check again in 15 minutes. Tell them about it, especially if it happens more than once.',
+    };
+  }
+  if (v >= VERY_HIGH) {
+    return {
+      level: 'urgent',
+      headline: `${v} is very high.`,
+      body: 'Wash your hands and check again. If it\u2019s still this high, call your care team today. If you feel very unwell, get medical help right away.',
+    };
+  }
+  return null;
 }
 
 // Local YYYY-MM-DD for a timestamp (matches the app's day keys).
@@ -133,7 +187,8 @@ export function pairReading(reading, getDay, targets = DEFAULT_TARGETS) {
     minutesAfter,
     totalCarbs: Math.round(totalCarbs),
     foods: shares,
-    high: !isInRange(reading, targets),
+    high: isHigh(reading, targets),
+    low: isLow(reading),
   };
 }
 
@@ -168,10 +223,10 @@ export function learnFoods(pairs) {
   for (const p of pairs || []) {
     for (const f of creditedFoods(p)) {
       const rec = out[f.key] || (out[f.key] = {
-        key: f.key, name: f.name, n: 0, high: 0, inRange: 0, sum: 0, byMeal: {}, food: f.food, lastDate: '',
+        key: f.key, name: f.name, n: 0, high: 0, low: 0, inRange: 0, sum: 0, byMeal: {}, food: f.food, lastDate: '',
       });
       rec.n++;
-      if (p.high) rec.high++; else rec.inRange++;
+      if (p.high) rec.high++; else if (p.low) rec.low++; else rec.inRange++;
       rec.sum += p.reading.value;
       rec.byMeal[p.mealType] = (rec.byMeal[p.mealType] || 0) + 1;
       if (p.date >= rec.lastDate) { rec.lastDate = p.date; rec.food = f.food; rec.name = f.name; }
@@ -188,24 +243,25 @@ export function learnFoods(pairs) {
 export function verdictFor(rec) {
   if (rec.n < MIN_PAIRS) return 'learning';
   if (rec.high / rec.n >= VERDICT_SHARE) return 'high';
-  if (rec.inRange / rec.n >= VERDICT_SHARE) return 'good';
+  if (!rec.low && rec.inRange / rec.n >= VERDICT_SHARE) return 'good';
   return 'mixed';
 }
 
 // What to say when this food is about to be logged to `mealType`, or null.
-// { kind: 'high', rec, swap } | { kind: 'learning', rec } — 'good' and 'mixed'
+// { kind: 'high', rec, compare } | { kind: 'learning', rec } — 'good' and 'mixed'
 // stay quiet at log time (nothing to act on).
 export function insightFor(name, mealType, learned) {
   const rec = learned[foodKey(name)];
   if (!rec) return null;
-  if (rec.verdict === 'high') return { kind: 'high', rec, swap: findSwap(rec, mealType, learned) };
+  if (rec.verdict === 'high') return { kind: 'high', rec, compare: findComparison(rec, mealType, learned) };
   if (rec.verdict === 'learning') return { kind: 'learning', rec };
   return null;
 }
 
-// A lower-impact food from HER OWN history: one that keeps her in range and
-// that she's had at the same meal. Best = most in-range meals, then lowest avg.
-export function findSwap(rec, mealType, learned) {
+// A food from HER OWN history that stayed in range at the same meal, shown as a
+// second pattern beside the high one. It is not a recommendation and has no
+// button. Best = most in-range meals, then lowest avg.
+export function findComparison(rec, mealType, learned) {
   const candidates = Object.values(learned).filter(r =>
     r.key !== rec.key && r.verdict === 'good' && (r.byMeal[mealType] || 0) > 0);
   candidates.sort((a, b) => (b.inRange - a.inRange) || (a.avg - b.avg));
@@ -233,6 +289,7 @@ export function summarize(readings, targets = DEFAULT_TARGETS) {
     count: list.length,
     inRange,
     inRangePct: Math.round((inRange / list.length) * 100),
+    low: list.filter(r => isLow(r)).length,
     avgFasting: avg(list.filter(r => r.type === 'fasting')),
     avgPostMeal: avg(list.filter(r => r.type !== 'fasting')),
   };

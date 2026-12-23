@@ -1,7 +1,7 @@
 // firebase.js — Auth + Firestore sync
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
+import { getAuth, GoogleAuthProvider, signInWithPopup, reauthenticateWithPopup, signOut, onAuthStateChanged }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, collection, getDocs }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -56,6 +56,48 @@ export async function getIdToken() {
 
 export async function signOutUser() {
   await signOut(auth);
+}
+
+export const DELETE_ENDPOINT = 'https://us-central1-meal-tracker-f3bea.cloudfunctions.net/deleteAccount';
+
+// Permanently delete the account and all its synced data. Asks for a fresh
+// Google sign-in first (the server insists on one); the server does the erasing
+// and takes the user id from that sign-in. Throws with a message safe to show.
+export async function deleteAccount() {
+  const user = currentUser;
+  if (!user) throw new Error('Sign in first.');
+  const provider = new GoogleAuthProvider();
+  if (user.email) provider.setCustomParameters({ login_hint: user.email });
+  try {
+    await reauthenticateWithPopup(user, provider);
+  } catch (e) {
+    if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') {
+      throw Object.assign(new Error('Cancelled. Nothing was deleted.'), { code: 'cancelled' });
+    }
+    if (e.code === 'auth/user-mismatch') throw new Error('That was a different Google account. Nothing was deleted.');
+    if (e.code === 'auth/popup-blocked') throw new Error('Please allow popups for this site, then try again.');
+    logError('delete account sign-in', e);
+    throw new Error('Sign-in did not work. Nothing was deleted.');
+  }
+  const token = await user.getIdToken(true);
+  let res;
+  try {
+    res = await fetch(DELETE_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ confirm: 'DELETE' }),
+    });
+  } catch (e) {
+    logError('delete account', e);
+    throw new Error('Could not reach the server, so we can\u2019t tell whether it finished. Check your connection and try again.');
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    logError('delete account', new Error(`HTTP ${res.status}`));
+    throw new Error((data && data.message) || 'Something went wrong. Please try again.');
+  }
+  currentUser = null; // nothing may sync back up after this
+  await signOut(auth).catch(() => {});
 }
 
 export function onUserChange(callback) {

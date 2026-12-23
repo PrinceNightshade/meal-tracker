@@ -143,3 +143,35 @@ describe('formatMacroLine', () => {
     assert.equal(formatMacroLine({ calories: 90 }), '90 cal · 0p · 0c · 0f');
   });
 });
+
+describe('one device, two accounts', () => {
+  beforeEach(resetStorage);
+
+  it('erases the previous account\'s data when someone else signs in, keeping the theme', () => {
+    localStorage.setItem('mt_theme', 'dark');
+    store.claimLocalData('alice');
+    store.addFoodToMeal('2026-12-20', 'breakfast', food('alice eggs'));
+    store.addGlucoseReading({ value: 120, type: 'dinner', ts: 1 });
+    store.markDirty('day:2026-12-20');
+    assert.equal(store.claimLocalData('bob'), true);
+    assert.deepEqual(names('2026-12-20'), []);
+    assert.deepEqual(store.getGlucoseReadings(), []);
+    assert.deepEqual(store.getDirty(), {}); // nothing of Alice's left to push as Bob
+    assert.equal(localStorage.getItem('mt_theme'), 'dark');
+  });
+
+  it('keeps data for the same account, and data logged before anyone signed in', () => {
+    store.addFoodToMeal('2026-12-20', 'breakfast', food('eggs'));
+    assert.equal(store.claimLocalData('alice'), false);
+    assert.equal(store.claimLocalData('alice'), false);
+    assert.deepEqual(names('2026-12-20'), ['eggs']);
+  });
+
+  it('wipeLocalData leaves only the look-and-feel choices', () => {
+    localStorage.setItem('mt_accent', 'x');
+    localStorage.setItem('mt_usage_2026-12-20', '[]');
+    store.saveWeight('2026-12-20', 180);
+    store.wipeLocalData();
+    assert.equal(localStorage.length, 1);
+  });
+});

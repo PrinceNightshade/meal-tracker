@@ -642,7 +642,7 @@ export function renderMealSection(mealType, foods, { onAdd, onRemove, onToggleFa
 
 // GDM mode: "28 / 30g carbs" against the meal's budget, plus the reading taken
 // after it ("152 after" — warn colour when at/over target). gdm = { budget,
-// reading: { value, high } | null, onReading }.
+// reading: { value, high, low } | null, onReading }.
 function renderMealGdmLine(foods, { budget, reading, onReading }) {
   const carbs = Math.round(foods.reduce((s, f) => s + (f.carbs || 0) * (f.servings || 1), 0));
   const over = budget > 0 && carbs > budget;
@@ -654,11 +654,11 @@ function renderMealGdmLine(foods, { budget, reading, onReading }) {
   ]);
   if (reading) {
     line.appendChild(el('button', {
-      className: `meal-gdm__reading${reading.high ? ' is-high' : ''}`,
+      className: `meal-gdm__reading${reading.low ? ' is-low' : reading.high ? ' is-high' : ''}`,
       type: 'button',
       title: 'Blood sugar after this meal',
       onClick: (e) => { e.stopPropagation(); onReading?.(reading); },
-    }, [el('b', { textContent: String(reading.value) }), document.createTextNode(' after')]));
+    }, [el('b', { textContent: String(reading.value) }), document.createTextNode(reading.low ? ' after \u00B7 low' : ' after')]));
   }
   return line;
 }

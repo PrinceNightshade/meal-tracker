@@ -94,7 +94,7 @@ function detectProteinShort(ctx) {
     tone: 'warn',
     eyebrow: `OPPORTUNITY · LAST ${ctx.windowDays} DAYS`,
     headline: `Protein fell short ${under} of ${logged.length} days`,
-    sub: ctx.goals.nursing
+    sub: ctx.goals.nursing || ctx.goals.gdm
       ? 'Adding a protein source to each meal is the simplest lift.'
       : `Adding a protein source to each meal keeps you fuller and protects muscle while losing.`,
     series: seriesFrom(ctx.days, d => d.totals.protein, d => d.hasFood && (d.totals.protein || 0) >= goal, 'g'),
@@ -312,6 +312,14 @@ const NURSING_DETECTORS = [
   detectHighSodiumWeek,
 ];
 
+// No calories-over or weight-loss framing during pregnancy either.
+const GDM_DETECTORS = [
+  detectSodiumProteinCross,
+  detectProteinShort,
+  detectHighSodiumWeek,
+  detectLowFiberWeek,
+];
+
 const DETECTORS = [
   detectSodiumProteinCross,
   detectCaloriesOver,
@@ -327,7 +335,8 @@ const DOMAIN_RANK = { cross: 2, food: 1 };
 // guaranteed positive fallback at the tail.
 export function rankOpportunities(ctx) {
   const nursing = !!(ctx.goals && ctx.goals.nursing);
-  const fired = (nursing ? NURSING_DETECTORS : DETECTORS).map(fn => {
+  const gdm = !nursing && !!(ctx.goals && ctx.goals.gdm);
+  const fired = (nursing ? NURSING_DETECTORS : gdm ? GDM_DETECTORS : DETECTORS).map(fn => {
     try { return fn(ctx); } catch { return null; }
   }).filter(Boolean);
 

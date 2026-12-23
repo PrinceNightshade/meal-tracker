@@ -14,6 +14,30 @@ const KEYS = {
   glucose: 'mt_glucose',
 };
 
+// ── Whose data is on this device ──
+
+const OWNER_KEY = 'mt_owner';
+const DEVICE_PREFS = ['mt_theme', 'mt_accent']; // look and feel only, nothing personal
+
+// Erase everything the app stored on this device except the theme choice.
+export function wipeLocalData() {
+  Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+    .filter(k => k.startsWith('mt_') && !DEVICE_PREFS.includes(k))
+    .forEach(k => localStorage.removeItem(k));
+}
+
+// Call at sign-in, before pulling. When a DIFFERENT account last used this
+// device its data is erased first, so one person never sees another's log or
+// syncs it into their own account. Returns true if anything was erased. Data
+// logged before anyone signed in has no owner and is kept, as before.
+export function claimLocalData(uid) {
+  const owner = localStorage.getItem(OWNER_KEY);
+  const switched = !!owner && owner !== uid;
+  if (switched) wipeLocalData();
+  localStorage.setItem(OWNER_KEY, uid);
+  return switched;
+}
+
 export const DEFAULT_GOALS = {
   calories: 2000,
   protein: 150,
@@ -207,7 +231,8 @@ export function getSuggestedGoals() {
     };
   }
 
-  if (goals.weightGoal && history.length > 0) {
+  // GDM: never a deficit during pregnancy, whatever weight goal is stored.
+  if (goals.weightGoal && history.length > 0 && !goals.gdm) {
     const currentWeight = history[history.length - 1].weight;
     const diff = goals.weightGoal - currentWeight;
 
@@ -247,6 +272,41 @@ export function getSuggestedGoals() {
 
 export function getGoals() {
   return read(KEYS.goals) || { ...DEFAULT_GOALS };
+}
+
+// The goals after switching to `mode` ('standard' | 'gdm' | 'nursing'). `est` is
+// estimateTDEE() or null. Each mode stashes the numbers it replaces and leaving
+// it puts them back. Pure, so the "no deficit while pregnant or nursing" rule is
+// tested (tests/nursing.test.js, tests/glucose.test.js).
+export function goalsForMode(current, mode, est) {
+  let next = { ...current };
+  if (next.nursing) {
+    const { preNursing, ...rest } = next;
+    next = { ...rest, nursing: false, ...(preNursing || {}) };
+  }
+  if (next.gdm) {
+    const { preGdm, ...rest } = next;
+    next = { ...rest, gdm: false, ...(preGdm || {}) };
+  }
+  if (mode === 'nursing') {
+    next = {
+      ...next,
+      nursing: true,
+      preNursing: { calories: next.calories, protein: next.protein },
+      waterGoal: next.waterGoal > 0 ? next.waterGoal : DEFAULT_GOALS.waterGoal,
+      caffeineGoal: next.caffeineGoal > 0 ? next.caffeineGoal : DEFAULT_GOALS.caffeineGoal,
+      calories: (est ? est.tdee : (next.calories || 2000)) + NURSING_EXTRA_KCAL,
+      protein: next.protein === DEFAULT_GOALS.protein ? NURSING_DEFAULT_PROTEIN : next.protein,
+    };
+  } else if (mode === 'gdm') {
+    next.gdm = true;
+    // A calorie goal left over from weight loss would be a deficit in pregnancy.
+    if (est && next.calories < est.tdee) {
+      next.preGdm = { calories: next.calories };
+      next.calories = est.tdee;
+    }
+  }
+  return next;
 }
 
 export function goalsAreDefaults() {

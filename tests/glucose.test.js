@@ -83,6 +83,40 @@ describe('in range', () => {
   });
 });
 
+describe('low and very high readings', () => {
+  test('a low reading is never in range, at any meal or fasting', () => {
+    for (const type of glu.GLUCOSE_TYPES) {
+      for (const value of [30, 45, 55, 69]) {
+        assert.equal(glu.isInRange({ type, value }, T), false, `${type} ${value}`);
+        assert.equal(glu.isHigh({ type, value }, T), false);
+        assert.equal(glu.statusOf({ type, value }, T), 'low');
+      }
+      assert.equal(glu.statusOf({ type, value: 70 }, T), 'good');
+    }
+  });
+  test('guidance appears for low and very high readings only, and points to the care team', () => {
+    assert.equal(glu.guidanceFor({ value: 69 }).level, 'low');
+    assert.equal(glu.guidanceFor({ value: 53 }).level, 'urgent');
+    assert.equal(glu.guidanceFor({ value: 200 }).level, 'urgent');
+    for (const v of [70, 95, 139, 140, 199]) assert.equal(glu.guidanceFor({ value: v }), null);
+    for (const v of [69, 53, 200]) assert.match(glu.guidanceFor({ value: v }).body, /care team/);
+  });
+  test('a food followed by a low is never called in range or offered as a comparison', () => {
+    const rice = Array.from({ length: 4 }, () => ({ foods: [food('White rice', 45)], value: 160 }));
+    const soup = [100, 105, 110, 108, 112, 60].map(value => ({ foods: [food('Lentil soup', 30)], value }));
+    const { readings, getDay } = scenario([...rice, ...soup]);
+    const learned = glu.learnFoods(glu.pairAll(readings, getDay, T));
+    assert.equal(learned['lentil soup'].low, 1);
+    assert.equal(learned['lentil soup'].verdict, 'mixed');
+    assert.equal(glu.insightFor('White rice', 'dinner', learned).compare, null);
+  });
+  test('summarize counts lows and leaves them out of the in-range share', () => {
+    const s = glu.summarize([{ type: 'dinner', value: 55 }, { type: 'dinner', value: 120 }], T);
+    assert.equal(s.low, 1);
+    assert.equal(s.inRangePct, 50);
+  });
+});
+
 describe('learning', () => {
   const riceWeek = [
     { foods: [food('White rice', 45), food('Chicken tikka masala', 18)], value: 152 },
@@ -141,13 +175,13 @@ describe('learning', () => {
     assert.equal(glu.verdictFor({ n: 4, high: 2, inRange: 2 }), 'mixed');
   });
 
-  test('insightFor: high food gets the swap from her own history at the same meal', () => {
+  test('insightFor: high food is shown beside one from her own history at the same meal', () => {
     const { readings, getDay } = scenario(riceWeek);
     const learned = glu.learnFoods(glu.pairAll(readings, getDay, T));
     const ins = glu.insightFor('White rice', 'dinner', learned);
     assert.equal(ins.kind, 'high');
-    assert.equal(ins.swap.name, 'Quinoa');
-    assert.equal(glu.insightFor('White rice', 'breakfast', learned).swap, null); // no breakfast swap known
+    assert.equal(ins.compare.name, 'Quinoa');
+    assert.equal(glu.insightFor('White rice', 'breakfast', learned).compare, null); // nothing known at breakfast
     assert.equal(glu.insightFor('Quinoa', 'dinner', learned), null);             // good foods stay quiet
     assert.equal(glu.insightFor('Pizza', 'dinner', learned), null);              // never seen
   });

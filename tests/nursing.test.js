@@ -91,6 +91,45 @@ describe('suggested goals in nursing mode', () => {
   });
 });
 
+describe('no calorie deficit in GDM mode', () => {
+  beforeEach(() => {
+    store.saveProfile({ sex: 'female', birthYear: 1990, heightFt: 5, heightIn: 6, activityLevel: 'light' });
+    store.saveWeight(DATE, 180);
+  });
+  test('suggested goals ignore a stored weight-loss goal', () => {
+    store.saveGoals({ ...store.DEFAULT_GOALS, gdm: true, weightGoal: 130 });
+    const s = store.getSuggestedGoals();
+    assert.equal(s.calories, s.tdee);
+    assert.equal(s.description, 'maintenance');
+  });
+  test('switching to GDM lifts a leftover deficit and leaving puts it back', () => {
+    const est = store.estimateTDEE();
+    const before = { ...store.DEFAULT_GOALS, calories: est.tdee - 500, weightGoal: 130 };
+    const gdm = store.goalsForMode(before, 'gdm', est);
+    assert.equal(gdm.gdm, true);
+    assert.equal(gdm.calories, est.tdee);
+    const back = store.goalsForMode(gdm, 'standard', est);
+    assert.equal(back.gdm, false);
+    assert.equal(back.calories, before.calories);
+    assert.equal('preGdm' in back, false);
+  });
+  test('a higher calorie goal is left alone', () => {
+    const est = store.estimateTDEE();
+    const gdm = store.goalsForMode({ ...store.DEFAULT_GOALS, calories: est.tdee + 300 }, 'gdm', est);
+    assert.equal(gdm.calories, est.tdee + 300);
+  });
+  test('GDM → nursing → standard restores the original goals', () => {
+    const est = store.estimateTDEE();
+    const before = { ...store.DEFAULT_GOALS, calories: est.tdee - 500 };
+    const nursing = store.goalsForMode(store.goalsForMode(before, 'gdm', est), 'nursing', est);
+    assert.equal(nursing.gdm, false);
+    assert.equal(nursing.calories, est.tdee + store.NURSING_EXTRA_KCAL);
+    const back = store.goalsForMode(nursing, 'standard', est);
+    assert.equal(back.calories, before.calories);
+    assert.equal(back.protein, before.protein);
+  });
+});
+
 describe('footer in nursing mode', () => {
   const goals = { nursing: true, carbs: 200, fat: 65, satFatGoal: 20, addedSugars: 25, sodiumGoal: 2300 };
   test('calm line carries sugar and sodium', () => {

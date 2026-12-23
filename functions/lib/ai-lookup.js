@@ -12,6 +12,8 @@ const MODEL = 'claude-sonnet-5-5';
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 const MAX_TOKENS = 16000;
 const DAILY_CAP = 40;
+const GLOBAL_DAILY_CAP = 300;  // all accounts together: the ceiling on a day's AI bill
+const GLOBAL_WARN_AT = 0.8;    // log a warning at this share of the global cap
 const MAX_CONTINUATIONS = 3;   // pause_turn re-sends
 const QUOTA_TZ = 'America/Los_Angeles'; // the owner's "day" — resets at local midnight
 
@@ -482,6 +484,29 @@ function addQuotaUsage(doc, today, usage, { refund = false } = {}) {
   };
 }
 
+/**
+ * Reserve one lookup against BOTH the user's cap and the cap shared by every
+ * account (many fake accounts must not add up to an unbounded bill).
+ * @returns {{allowed:boolean, reason:'user'|'global'|null, user:object, global:object, warn:boolean}}
+ */
+function reserveBoth(userDoc, globalDoc, today, { cap = DAILY_CAP, globalCap = GLOBAL_DAILY_CAP } = {}) {
+  const user = reserveQuota(userDoc, today, cap);
+  const global = reserveQuota(globalDoc, today, globalCap);
+  const reason = !user.allowed ? 'user' : !global.allowed ? 'global' : null;
+  return {
+    allowed: !reason,
+    reason,
+    user: user.doc,
+    global: global.doc,
+    warn: !reason && global.doc.count === Math.ceil(globalCap * GLOBAL_WARN_AT),
+  };
+}
+
+/** Give a lookup back only if it cost nothing: a failure that used tokens still counts. */
+function shouldRefund(failed, usage) {
+  return !!failed && !(usage.inputTokens || usage.outputTokens || usage.webSearches);
+}
+
 /** Fold a response's `usage` into a running total. */
 function sumUsage(total, usage) {
   const u = usage || {};
@@ -496,12 +521,12 @@ function sumUsage(total, usage) {
 }
 
 module.exports = {
-  MODEL, FALLBACK_BETA, MAX_TOKENS, DAILY_CAP, MAX_CONTINUATIONS, QUOTA_TZ,
+  MODEL, FALLBACK_BETA, MAX_TOKENS, DAILY_CAP, GLOBAL_DAILY_CAP, MAX_CONTINUATIONS, QUOTA_TZ,
   MAX_QUERY, MAX_HINT, MAX_IMAGE_BYTES, TOOL_NAME,
   CACHE_TTL_DAYS, CACHE_SEARCH_LIMIT, MIN_CACHE_QUERY, FILLABLE,
   pickFillValues, cacheKey, cacheDocId, fillCacheKey, isCacheFresh, buildCacheDoc, mergeCacheHits,
   SYSTEM_PROMPT, REPORT_NUTRITION_TOOL, WEB_SEARCH_TOOL,
   validateInput, buildUserMessage, buildRequestParams, buildRetryMessage,
   echoableContent, classifyResponse, normalizeItems,
-  quotaDate, reserveQuota, addQuotaUsage, sumUsage,
+  quotaDate, reserveQuota, reserveBoth, shouldRefund, addQuotaUsage, sumUsage,
 };

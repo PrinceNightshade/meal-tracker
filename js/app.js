@@ -94,6 +94,8 @@ function initAuth() {
     currentUser = user;
     renderProfileButton();
     if (user) {
+      // A different account used this device last: erase its data before syncing.
+      if (store.claimLocalData(user.uid)) render();
       showToast('Signed in — syncing...');
       await fb.pullFromCloud(store);
       render();
@@ -179,6 +181,11 @@ function openProfileSheet() {
         closeModal();
       },
     }));
+    sheet.appendChild(ui.el('button', {
+      className: 'profile-sheet__delete', type: 'button',
+      textContent: 'Delete account',
+      onClick: openDeleteAccountSheet,
+    }));
   } else {
     sheet.appendChild(ui.el('div', { className: 'profile-sheet-row' }, [
       ui.el('span', { className: 'label', textContent: 'Account' }),
@@ -203,6 +210,43 @@ function openProfileSheet() {
   modal.classList.add('open');
   ui.$('#modal-close').onclick = closeModal;
   modal.onclick = (e) => { if (e.target === modal) closeModal(); };
+}
+
+// Account deletion: says exactly what goes, then a fresh Google sign-in confirms it.
+function openDeleteAccountSheet() {
+  const modalBody = ui.$('#modal-body');
+  modalBody.innerHTML = '';
+  setModalSurface('delete-account');
+  const status = ui.el('p', { className: 'delete-account__status', role: 'status' });
+  const cancelBtn = ui.el('button', { className: 'btn-secondary', type: 'button', textContent: 'Keep my account', onClick: closeModal });
+  const deleteBtn = ui.el('button', {
+    className: 'btn-danger', type: 'button', textContent: 'Delete everything',
+    onClick: async () => {
+      deleteBtn.disabled = cancelBtn.disabled = true;
+      status.textContent = 'Confirm with Google to finish\u2026';
+      try {
+        await fb.deleteAccount();
+        store.wipeLocalData();
+        modalBody.replaceChildren(
+          ui.el('h2', { textContent: 'Account deleted' }),
+          ui.el('p', { className: 'delete-account__body', textContent: 'Your account and everything in it have been erased, here and on our server.' }),
+          ui.el('button', { className: 'btn-primary', type: 'button', textContent: 'Done', onClick: () => location.reload() }),
+        );
+        ui.$('#modal-close').onclick = () => location.reload();
+        ui.$('#modal').onclick = null;
+      } catch (e) {
+        status.textContent = e.message;
+        deleteBtn.disabled = cancelBtn.disabled = false;
+      }
+    },
+  });
+  modalBody.appendChild(ui.el('h2', { textContent: 'Delete your account?' }));
+  modalBody.appendChild(ui.el('div', { className: 'delete-account' }, [
+    ui.el('p', { className: 'delete-account__body', textContent: 'This permanently erases your food log, weight, blood sugar readings, saved foods and meals, goals and profile, on this device and on our server. It can\u2019t be undone.' }),
+    ...(store.getGlucoseReadings().length ? [ui.el('p', { className: 'delete-account__body', textContent: 'Want to keep your blood sugar log? Export it from Trends first.' })] : []),
+    ui.el('p', { className: 'delete-account__body', textContent: 'You\u2019ll sign in with Google once more to confirm it\u2019s you.' }),
+    deleteBtn, cancelBtn, status,
+  ]));
 }
 
 function bindNav() {
@@ -337,6 +381,7 @@ function renderDaily() {
     container.appendChild(gdmUi.renderGlucoseStrip(store.getGlucoseForDate(currentDate), gdmCtx.targets, {
       onAdd: () => openReadingSheet(),
       onOpen: (r) => openReadingSheet(r),
+      showGuidance: currentDate === ui.todayStr(),
     }));
   }
 
@@ -382,7 +427,7 @@ function renderDaily() {
       const pair = gdmCtx.pairs.find(p => p.date === currentDate && p.mealType === mealType);
       gdmMeal = {
         budget: store.getMealCarbTarget(mealType),
-        reading: pair ? { value: pair.reading.value, high: pair.high, raw: pair.reading } : null,
+        reading: pair ? { value: pair.reading.value, high: pair.high, low: pair.low, raw: pair.reading } : null,
         onReading: (r) => openReadingSheet(r.raw),
       };
     }
@@ -434,21 +479,21 @@ function isGdmMode(goals = store.getGoals()) {
   return !!goals.gdm && !goals.nursing;
 }
 
-// Trends lead for GDM: the food that most reliably runs high (with her own
-// swap), else the one that most reliably keeps her in range. Null until a food
+// Trends lead for GDM: the food that most reliably runs high (beside one that
+// stayed in range), else the one that most reliably keeps her in range. Null until a food
 // has enough paired meals — the regular weekly opportunity shows instead.
 function gdmOpportunity({ learned, targets }) {
   const groups = glu.groupLearned(learned);
   const mealWord = (m) => (m === 'snacks' ? 'snack' : m);
   const top = groups.high[0];
   if (top) {
-    const swap = glu.findSwap(top, top.mainMeal, learned);
+    const other = glu.findComparison(top, top.mainMeal, learned);
     return {
       tone: 'warn',
       eyebrow: `BIGGEST SPIKE \u00B7 AFTER ${mealWord(top.mainMeal).toUpperCase()}`,
-      headline: `${top.name} runs high for you`,
+      headline: `${top.name} has run high for you`,
       sub: `Over ${targets.postMeal} after ${top.high} of ${top.n} meals (avg ${top.avg}).`
-        + (swap ? ` ${swap.name} kept you in range ${swap.inRange} of ${swap.n} (avg ${swap.avg}).` : ''),
+        + (other ? ` ${other.name}: in range after ${other.inRange} of ${other.n} (avg ${other.avg}).` : ''),
       series: null,
     };
   }
@@ -456,8 +501,8 @@ function gdmOpportunity({ learned, targets }) {
   if (best) {
     return {
       tone: 'good',
-      eyebrow: `WORKS FOR YOU \u00B7 ${mealWord(best.mainMeal).toUpperCase()}`,
-      headline: `${best.name} keeps you in range`,
+      eyebrow: `STAYED IN RANGE \u00B7 AFTER ${mealWord(best.mainMeal).toUpperCase()}`,
+      headline: `${best.name} has stayed in range for you`,
       sub: `Under ${targets.postMeal} after ${best.inRange} of ${best.n} meals (avg ${best.avg}).`,
       series: null,
     };
@@ -476,7 +521,7 @@ function buildReportData(days) {
   const pairs = glu.pairAll(all, store.getDay, targets);
   const learned = glu.learnFoods(pairs);
   const patterns = [...glu.groupLearned(learned).high, ...glu.groupLearned(learned).good].map(r => ({
-    name: r.name, meal: r.mainMeal === 'snacks' ? 'snack' : r.mainMeal, n: r.n, high: r.high, avg: r.avg, verdict: r.verdict,
+    name: r.name, meal: r.mainMeal === 'snacks' ? 'snack' : r.mainMeal, n: r.n, high: r.high, low: r.low, avg: r.avg, verdict: r.verdict,
   }));
   const pairByReading = new Map(pairs.map(p => [p.reading.id, p]));
   const rows = [];
@@ -488,9 +533,10 @@ function buildReportData(days) {
     const day = store.getDay(date);
     const label = gdmUi.fmtDateKey(date);
     for (const r of dayReadings.filter(x => x.type === 'fasting')) {
-      const high = !glu.isInRange(r, targets);
-      rows.push({ date: label, when: `Fasting \u00B7 ${gdmUi.fmtTime(r.ts)}`, foods: '', carbs: '', reading: `${r.value}${high ? ' \u25B2' : ''}`, high, fasting: true });
-      csv.push([date, 'fasting', gdmUi.fmtTime(r.ts), '', '', r.value, '', high ? 'yes' : 'no']);
+      const high = glu.isHigh(r, targets);
+      const low = glu.isLow(r);
+      rows.push({ date: label, when: `Fasting \u00B7 ${gdmUi.fmtTime(r.ts)}`, foods: '', carbs: '', reading: `${r.value}${high ? ' \u25B2' : low ? ' \u25BC' : ''}`, high, low, fasting: true });
+      csv.push([date, 'fasting', gdmUi.fmtTime(r.ts), '', '', r.value, '', high ? 'yes' : 'no', low ? 'yes' : 'no']);
     }
     for (const mealType of ['breakfast', 'lunch', 'dinner', 'snacks']) {
       const foods = (day.meals && day.meals[mealType]) || [];
@@ -501,17 +547,19 @@ function buildReportData(days) {
       const eaten = glu.mealTime(foods);
       const carbs = Math.round(foods.reduce((s, f) => s + (f.carbs || 0) * (f.servings || 1), 0));
       const names = foods.map(f => (f.servings && f.servings !== 1 ? `${f.name} \u00D7${f.servings}` : f.name)).join(', ');
-      const high = reading ? !glu.isInRange(reading, targets) : false;
+      const high = reading ? glu.isHigh(reading, targets) : false;
+      const low = reading ? glu.isLow(reading) : false;
       const after = pair && pair.minutesAfter != null ? ` \u00B7 ${pair.minutesAfter} m` : '';
       rows.push({
         date: label,
         when: `${ui.capitalize(mealType === 'snacks' ? 'snack' : mealType)}${eaten ? ` \u00B7 ${gdmUi.fmtTime(eaten)}` : ''}`,
         foods: names || '\u2014',
         carbs: foods.length ? `${carbs} g` : '',
-        reading: reading ? `${reading.value}${high ? ' \u25B2' : ''}${after}` : '\u2014',
+        reading: reading ? `${reading.value}${high ? ' \u25B2' : low ? ' \u25BC' : ''}${after}` : '\u2014',
         high,
+        low,
       });
-      csv.push([date, mealType, eaten ? gdmUi.fmtTime(eaten) : '', names, foods.length ? carbs : '', reading ? reading.value : '', pair?.minutesAfter ?? '', reading ? (high ? 'yes' : 'no') : '']);
+      csv.push([date, mealType, eaten ? gdmUi.fmtTime(eaten) : '', names, foods.length ? carbs : '', reading ? reading.value : '', pair?.minutesAfter ?? '', reading ? (high ? 'yes' : 'no') : '', reading ? (low ? 'yes' : 'no') : '']);
     }
   }
   const user = fb.getCurrentUser();
@@ -616,7 +664,7 @@ function openReadingSheet(existing = null) {
     if (!quiet) {
       closeModal();
       render();
-      showToast(glu.isInRange(existing, targets) ? `${v} \u2014 in range` : `${v} saved`);
+      showToast(glu.isInRange(existing, targets) ? `${v} \u2014 in range` : glu.isLow(existing) ? `${v} saved \u2014 that\u2019s low` : `${v} saved`);
     }
     return true;
   }
@@ -774,35 +822,18 @@ function renderGoals() {
     const current = store.getGoals();
     const was = current.nursing ? 'nursing' : current.gdm ? 'gdm' : 'standard';
     if (was === mode) return;
-    let updated = { ...current };
-    if (was === 'nursing') {
-      const { preNursing, ...rest } = updated;
-      updated = { ...rest, nursing: false, ...(preNursing || {}) };
-    }
-    if (mode === 'nursing') {
-      const est = store.estimateTDEE();
-      updated = {
-        ...updated,
-        nursing: true,
-        preNursing: { calories: updated.calories, protein: updated.protein },
-        waterGoal: updated.waterGoal > 0 ? updated.waterGoal : store.DEFAULT_GOALS.waterGoal,
-        caffeineGoal: updated.caffeineGoal > 0 ? updated.caffeineGoal : store.DEFAULT_GOALS.caffeineGoal,
-        calories: est ? est.tdee + store.NURSING_EXTRA_KCAL : (updated.calories || 2000) + store.NURSING_EXTRA_KCAL,
-        protein: updated.protein === store.DEFAULT_GOALS.protein ? store.NURSING_DEFAULT_PROTEIN : updated.protein,
-      };
-    }
-    updated.gdm = mode === 'gdm';
+    const updated = store.goalsForMode(current, mode, store.estimateTDEE());
     store.saveGoals(updated);
     fb.pushGoals(updated);
     usage.track('goals_change', { field: 'mode' });
     renderGoals();
     showToast(mode === 'nursing' ? `Nursing mode on \u2014 calorie floor ${updated.calories}`
-      : mode === 'gdm' ? 'GDM mode on \u2014 log blood sugar from Daily'
+      : mode === 'gdm' ? (updated.preGdm ? `GDM mode on \u2014 calories raised to ${updated.calories}, no deficit` : 'GDM mode on \u2014 log blood sugar from Daily')
       : 'Standard mode');
   };
   const modeHints = {
     standard: 'Nursing or managing gestational diabetes? Switch modes to re-read the app for it.',
-    gdm: 'Blood sugar readings, per-meal carb budgets, and which of your foods keep you in range. Weight-loss goals are hidden. Use the targets your care team gave you.',
+    gdm: 'Blood sugar readings, per-meal carb budgets, and patterns in your own log to share with your care team. Weight-loss goals are off. Use the calorie, carb and blood sugar numbers your care team gave you.',
     nursing: 'Calories are a floor to reach, not a limit. Water and caffeine are tracked; weight-loss goals are hidden.',
   };
   container.appendChild(ui.el('div', { className: 'usage-setting nursing-setting', 'data-usage-section': 'goals-nursing' }, [
@@ -917,6 +948,7 @@ function renderGoals() {
           ])
         : null,
       ui.el('div', { className: 'tdee-detail', textContent: `BMR: ${suggested.bmr} cal — Macros: ${suggested.protein}g protein, ${suggested.carbs}g carbs, ${suggested.fat}g fat` }),
+      ...(goals.gdm && !goals.nursing ? [ui.el('p', { className: 'usage-setting__hint', textContent: 'Pregnancy often needs more than this estimate. Use the calorie number your care team gave you.' })] : []),
       ui.el('button', {
         className: 'btn-secondary btn-apply-tdee',
         textContent: 'Apply as my goals',
@@ -2491,7 +2523,8 @@ function showServingPicker(food, mealType, ctx = {}) {
     sodiumNote.classList.remove('hidden');
     sodiumNote.appendChild(ui.el('p', { className: 'sodium-note__headline', textContent: headline }));
 
-    const swap = findLowerSodiumSwap(food);
+    // GDM: no named swap — it ignores carbs, and the app doesn't tell her what to eat.
+    const swap = isGdmMode(goalsForNote) ? null : findLowerSodiumSwap(food);
     if (swap) {
       sodiumNote.appendChild(ui.el('p', {
         className: 'sodium-note__swap',
@@ -2516,19 +2549,13 @@ function showServingPicker(food, mealType, ctx = {}) {
   updatePreview();
   updateSodiumNote();
 
-  // GDM: what her own readings say about this food, with a swap from her history.
-  // The swap opens its own serving picker — nothing is logged without her tap.
+  // GDM: what her own readings show about this food. A pattern, not advice: there
+  // is deliberately no "swap to" button (removed Dec 2026).
   let gdmNote = null;
   if (isGdmMode(goalsForNote)) {
     const insight = glu.insightFor(food.name, mealType, gdmState().learned);
     if (insight) {
-      gdmNote = gdmUi.renderGlucoseNote(insight, mealType, {
-        onSwap: (swapFood) => {
-          usage.track('glucose_swap', { mealType });
-          const { id: _i, servings: _s, eatenAt: _e, addedAt: _a, via: _v, ...clean } = swapFood;
-          showServingPicker(clean, mealType, { ...ctx, via: ctx.via || 'search' });
-        },
-      });
+      gdmNote = gdmUi.renderGlucoseNote(insight, mealType);
     }
   }
 

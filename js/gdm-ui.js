@@ -12,18 +12,33 @@ const fmtDateKey = (key) => fmtDate(new Date(`${key}T12:00:00`).getTime());
 const fmtAfter = (min) => (min == null ? '' : min < 60 ? `${min} min` : `${Math.floor(min / 60)} hr${min % 60 ? ` ${min % 60} min` : ''}`);
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 
+const STATUS_CLASS = { low: ' is-low', high: ' is-high', good: '' };
+
+// The "act on this" card for a low or very high reading, or null.
+export function renderGuidance(reading) {
+  const g = glu.guidanceFor(reading);
+  if (!g) return null;
+  return el('div', { className: `bs-alert${g.level === 'urgent' ? ' is-urgent' : ''}`, role: 'alert' }, [
+    el('p', { className: 'bs-alert__hed', textContent: g.headline }),
+    el('p', { className: 'bs-alert__body', textContent: g.body }),
+  ]);
+}
+
 // ── Daily: blood sugar strip ──
 // readings = this day's readings; onOpen(reading) edits one; onAdd() adds.
-export function renderGlucoseStrip(readings, targets, { onAdd, onOpen }) {
+// `showGuidance` (today only) keeps the advice for the latest reading on screen
+// after the sheet closes, when that reading was low or very high.
+export function renderGlucoseStrip(readings, targets, { onAdd, onOpen, showGuidance = false }) {
+  const latest = readings.length ? readings.reduce((a, b) => (b.ts >= a.ts ? b : a)) : null;
+  const guidance = showGuidance && latest ? renderGuidance(latest) : null;
   const chips = readings.map(r => {
-    const high = !glu.isInRange(r, targets);
     return el('button', {
-      className: `bs-chip${high ? ' is-high' : ''}`,
+      className: `bs-chip${STATUS_CLASS[glu.statusOf(r, targets)]}`,
       type: 'button',
       onClick: () => onOpen(r),
     }, [
       el('b', { textContent: String(r.value) }),
-      el('span', { textContent: `${SHORT[r.type] || r.type} · ${fmtTime(r.ts)}` }),
+      el('span', { textContent: `${glu.isLow(r) ? 'Low \u00B7 ' : ''}${SHORT[r.type] || r.type} · ${fmtTime(r.ts)}` }),
     ]);
   });
   const add = el('button', { className: 'bs-add', type: 'button', onClick: onAdd }, [
@@ -39,6 +54,7 @@ export function renderGlucoseStrip(readings, targets, { onAdd, onOpen }) {
       ...(chips.length ? chips : [el('span', { className: 'bs-strip__empty', textContent: 'No readings yet' })]),
       add,
     ]),
+    ...(guidance ? [guidance] : []),
   ]);
 }
 
@@ -48,7 +64,9 @@ export function targetLine(value, type, targets) {
   if (!(value > 0)) return el('p', { className: 'bs-target', textContent: '\u00A0' });
   const target = type === 'fasting' ? targets.fasting : targets.postMeal;
   const label = type === 'fasting' ? 'fasting target' : `${targets.window}-hour target`;
-  const inRange = value < target;
+  const guidance = renderGuidance({ value, type });
+  if (guidance) return guidance;
+  const inRange = glu.isInRange({ value, type }, targets);
   return el('p', {
     className: `bs-target ${inRange ? 'is-good' : 'is-high'}`,
     textContent: inRange ? `In range \u2014 under your ${label} of ${target}.`
@@ -70,7 +88,7 @@ export function pairedMealCard({ type, pair, mealType, mealFoods, readingTs, onS
     return el('div', { className: 'bs-pair bs-pair--empty' }, [
       el('p', { className: 'bs-pair__eyebrow', textContent: `NOTHING LOGGED FOR ${mealLabel.toUpperCase()}` }),
       el('p', { className: 'bs-pair__hed', textContent: `What did you have for ${mealLabel}?` }),
-      el('p', { className: 'bs-pair__note', textContent: 'Log it and this reading starts teaching the app which of your foods keep you in range.' }),
+      el('p', { className: 'bs-pair__note', textContent: 'Log it so this reading counts toward the patterns in your foods.' }),
       el('div', { className: 'bs-pair__actions' }, [
         el('button', { className: 'btn-secondary', type: 'button', textContent: 'Pick a photo', onClick: onPhoto }),
         el('button', { className: 'btn-secondary', type: 'button', textContent: 'Search foods', onClick: onSearch }),
@@ -113,8 +131,8 @@ export function pairedMealCard({ type, pair, mealType, mealFoods, readingTs, onS
 }
 
 // ── Serving picker note ──
-// insight from glucose.insightFor. onSwap(food) logs the swap instead.
-export function renderGlucoseNote(insight, mealType, { onSwap } = {}) {
+// insight from glucose.insightFor. Patterns only: no button, no instruction.
+export function renderGlucoseNote(insight, mealType) {
   const mealLabel = mealType === 'snacks' ? 'snacks' : `${mealType}s`;
   const { rec } = insight;
   if (insight.kind === 'learning') {
@@ -126,16 +144,15 @@ export function renderGlucoseNote(insight, mealType, { onSwap } = {}) {
     el('p', { className: 'bs-note__eyebrow', textContent: `YOUR BLOOD SUGAR \u00B7 AFTER ${(rec.mainMeal === 'snacks' ? 'snack' : rec.mainMeal).toUpperCase()}` }),
     el('p', { className: 'sodium-note__headline', textContent: `${rec.name} has run high for you \u2014 over target after ${rec.high} of ${rec.n} ${rec.n === 1 ? 'meal' : 'meals'} (avg ${rec.avg}).` }),
   ]);
-  if (insight.swap) {
-    const s = insight.swap;
+  if (insight.compare) {
+    const s = insight.compare;
     const atMeal = s.byMeal[mealType] || 0;
     const tail = atMeal === s.n ? mealLabel : `meals, ${atMeal} of them ${mealLabel}`;
     note.appendChild(el('div', { className: 'bs-note__swap' }, [
-      el('p', { className: 'sodium-note__swap', textContent: `${s.name} kept you in range ${s.inRange} of ${s.n} ${tail} (avg ${s.avg}).` }),
-      ...(onSwap ? [el('button', { className: 'bs-note__btn', type: 'button', textContent: `Swap to ${s.name.toLowerCase()}`, onClick: () => onSwap(s.food) })] : []),
+      el('p', { className: 'sodium-note__swap', textContent: `Also in your log: ${s.name.toLowerCase()}, in range after ${s.inRange} of ${s.n} ${tail} (avg ${s.avg}).` }),
     ]));
   }
-  note.appendChild(el('p', { className: 'bs-note__foot', textContent: 'From your own log, not medical advice.' }));
+  note.appendChild(el('p', { className: 'bs-note__foot', textContent: 'A pattern in your own log, not medical advice. Ask your care team before changing what you eat.' }));
   return note;
 }
 
@@ -159,6 +176,7 @@ export function renderGlucoseStats(summary, days) {
       stat('After meals', summary.avgPostMeal != null ? String(summary.avgPostMeal) : '\u2014'),
       stat('Readings', String(summary.count)),
     ]),
+    ...(summary.low ? [el('p', { className: 'bs-stats__low', textContent: `${summary.low} ${summary.low === 1 ? 'reading was' : 'readings were'} low (under ${glu.LOW}). Make sure your care team knows.` })] : []),
   ]);
 }
 
@@ -180,9 +198,10 @@ export function renderFoodsCard(groups, { onExport }) {
   return el('div', { className: 'daily-summary bs-foods', 'data-usage-section': 'glucose-foods' }, [
     el('h3', { className: 'bs-foods__hed', textContent: 'Your foods & blood sugar' }),
     ...(nothing ? [el('p', { className: 'bs-foods__sub', textContent: `Log meals and a reading after them. Once a food has ${glu.MIN_PAIRS} meals with a reading, it shows here.` })] : []),
-    ...section('TENDS TO RUN HIGH', groups.high, false),
-    ...section('KEEPS YOU IN RANGE', groups.good, true),
+    ...section('HAS RUN HIGH', groups.high, false),
+    ...section('HAS STAYED IN RANGE', groups.good, true),
     ...(learning ? [el('p', { className: 'bs-foods__learning', textContent: `Still learning ${learning} ${learning === 1 ? 'food' : 'foods'} \u2014 each needs ${glu.MIN_PAIRS} meals with a reading after, mostly agreeing.` })] : []),
+    ...(nothing ? [] : [el('p', { className: 'bs-foods__learning', textContent: 'Patterns in your own log, not medical advice. Share them with your care team.' })]),
     el('button', { className: 'btn-secondary bs-export', type: 'button', textContent: 'Export for your care team', onClick: onExport }),
   ]);
 }
@@ -194,7 +213,7 @@ export function renderReadingsLog(readings, targets, { onOpen }) {
   }, [
     el('span', { className: 'bs-log__when', textContent: `${fmtDate(r.ts)} \u00B7 ${fmtTime(r.ts)}` }),
     el('span', { className: 'bs-log__type', textContent: glu.typeLabel(r.type) }),
-    el('span', { className: `bs-log__val${glu.isInRange(r, targets) ? '' : ' is-high'}`, textContent: String(r.value) }),
+    el('span', { className: `bs-log__val${STATUS_CLASS[glu.statusOf(r, targets)]}`, textContent: String(r.value) }),
   ]));
   return el('div', { className: 'daily-summary bs-log' }, [
     el('h3', { className: 'bs-foods__hed', textContent: 'Readings' }),
@@ -218,7 +237,7 @@ export function renderReport(data) {
     el('td', { textContent: p.name }),
     el('td', { textContent: p.meal }),
     el('td', { textContent: String(p.n) }),
-    el('td', { textContent: `${p.high} of ${p.n}` }),
+    el('td', { textContent: `${p.high} of ${p.n}${p.low ? ` (${p.low} low)` : ''}` }),
     el('td', { className: p.verdict === 'high' ? 'is-high' : '', textContent: String(p.avg) }),
   ]));
   const mealRows = rows.map(r => el('tr', { className: r.fasting ? 'is-fasting' : '' }, [
@@ -226,7 +245,7 @@ export function renderReport(data) {
     el('td', { textContent: r.when }),
     el('td', { textContent: r.foods }),
     el('td', { textContent: r.carbs }),
-    el('td', { className: r.high ? 'is-high' : '', textContent: r.reading }),
+    el('td', { className: r.high || r.low ? 'is-high' : '', textContent: r.reading }),
   ]));
   return el('div', { className: 'rpt-page' }, [
     el('header', { className: 'rpt-head' }, [
@@ -242,6 +261,7 @@ export function renderReport(data) {
       stat('after-meal average', summary && summary.avgPostMeal != null ? `${summary.avgPostMeal}` : '\u2014'),
       stat('readings', summary ? String(summary.count) : '0'),
     ]),
+    ...(summary && summary.low ? [el('p', { className: 'rpt-low', textContent: `\u25BC ${summary.low} ${summary.low === 1 ? 'reading' : 'readings'} under ${glu.LOW} mg/dL in this period.` })] : []),
     el('h2', { textContent: 'Patterns in the log' }),
     patterns.length
       ? table(['Food', 'Meal', 'Meals paired', 'Over target', 'Avg after'], patternRows, 'rpt-patterns')
@@ -249,7 +269,7 @@ export function renderReport(data) {
     el('p', { className: 'rpt-note', textContent: `A food is listed once it has ${glu.MIN_PAIRS}+ meals with a reading after, and \u226575% of them agree. A reading counts toward the meal\u2019s main carb source (and any food with at least half as many carbs).` }),
     el('h2', { textContent: 'Meals & readings' }),
     table(['Date', 'Meal \u00B7 time', 'Foods', 'Carbs', 'Reading \u00B7 after'], mealRows, 'rpt-meals'),
-    el('p', { className: 'rpt-foot', textContent: '\u25B2 above target. Patterns are from the patient\u2019s own food and glucose log, not a clinical assessment. Carb counts are estimates from food databases and labels.' }),
+    el('p', { className: 'rpt-foot', textContent: `\u25B2 above target. \u25BC under ${glu.LOW}. Patterns are from the patient\u2019s own food and glucose log, not a clinical assessment. Carb counts are estimates from food databases and labels.` }),
   ]);
 }
 
@@ -259,7 +279,7 @@ export function reportCsv(data) {
     const s = String(v ?? '');
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const lines = [['date', 'meal_or_reading', 'time', 'foods', 'carbs_g', 'glucose_mg_dl', 'minutes_after_meal', 'above_target'].join(',')];
+  const lines = [['date', 'meal_or_reading', 'time', 'foods', 'carbs_g', 'glucose_mg_dl', 'minutes_after_meal', 'above_target', 'below_70'].join(',')];
   for (const r of data.csv) lines.push(r.map(esc).join(','));
   return lines.join('\n');
 }

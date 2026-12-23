@@ -1,6 +1,6 @@
 # Cloud Functions
 
-Only `aiFoodLookup` is deployed. The old wellness auto-sync endpoint (`syncWellness`,
+Two endpoints: `aiFoodLookup` and `deleteAccount`. The old wellness auto-sync endpoint (`syncWellness`,
 Apple Health → iOS Shortcut → Firestore) was **deleted Dec 2026**: wellness is shelved,
 and its shared-secret auth let anyone holding the secret write any user's wellness data —
 not safe once the app has public users. Its code and setup guide are in git history
@@ -36,6 +36,10 @@ a review sheet first; nothing is logged without the user looking at it.
   `report_nutrition` tool whose input is the answer (we never execute it). Logic lives in
   `lib/ai-lookup.js` (unit-tested by `tests/ai-lookup.test.js`).
 
+- **Shared cap:** 300 lookups a day across every account (`GLOBAL_DAILY_CAP`), counted in
+  `aiUsage/{date}`, so many fake accounts can't run up the bill. A failed lookup is refunded only
+  if it used no tokens.
+
 ## One-time setup
 
 You need an Anthropic API key (console.anthropic.com -> API keys).
@@ -57,3 +61,34 @@ curl -X POST "https://us-central1-meal-tracker-f3bea.cloudfunctions.net/aiFoodLo
 
 Notes: needs the Blaze plan (already on). The API key is only ever read inside the function
 (Secret Manager); it never reaches the browser. To rotate it, run `functions:secrets:set` again and redeploy.
+
+---
+
+# Account deletion (`deleteAccount`)
+
+`POST { "confirm": "DELETE" }` with a Firebase ID token whose **sign-in** is under 5 minutes old
+(the app re-prompts with Google). Erases `users/{uid}` and everything under it, `aiQuota/{uid}`, then
+the sign-in itself. The uid comes only from the verified token. Logic in `lib/account.js`, tested by
+`tests/account.test.js`. Another device that is still open keeps a valid token for up to an hour and
+could re-upload an edit made in that window.
+
+```bash
+firebase deploy --only functions:aiFoodLookup,functions:deleteAccount
+```
+
+# Alerts to turn on (Google Cloud console, project `meal-tracker-f3bea`)
+
+1. **Budget:** Billing → Budgets & alerts → Create. Set a monthly amount, email at 50 / 90 / 100%.
+   An alert does not stop spending. Set a monthly spend limit in the Anthropic console too: that is
+   where AI lookups are billed.
+2. **Errors:** Logging → Logs Explorer → query below → Create alert → email.
+   ```
+   resource.type="cloud_run_revision" severity>=ERROR
+   ("AI GLOBAL CAP" OR "ACCOUNT DELETION FAILED")
+   ```
+
+# Security checks
+
+- `node tools/check-rules.mjs`: runs `firestore.rules` on Google's rules engine, including one
+  signed-in user trying to reach another's data. Run it before publishing any rules change.
+- `cd functions && npm audit --omit=dev`: known flaws in server packages. Check monthly.

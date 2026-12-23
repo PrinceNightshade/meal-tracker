@@ -1,0 +1,13 @@
+rules_version = '2';
+// Every user can reach only their own users/{uid} tree. Nothing else matches, so
+// top-level collections (aiQuota, aiCache, aiFillCache, aiUsage) are closed to
+// every client and only the Cloud Functions (Admin SDK) can touch them.
+// Check a change with: node tools/check-rules.mjs
+// Publish it with:     firebase deploy --only firestore:rules
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}
