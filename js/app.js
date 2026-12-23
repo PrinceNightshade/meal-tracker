@@ -2505,15 +2505,21 @@ function showServingPicker(food, mealType, ctx = {}) {
   const sodiumGoal = goalsForNote.sodiumGoal && goalsForNote.sodiumGoal > 0 ? goalsForNote.sodiumGoal : 2300;
   const todaySodium = store.getDayTotals(currentDate).sodium || 0;
   const remainingBudget = sodiumGoal - todaySodium;
+  const NOTE_RESERVE_SERVINGS = 5;
 
   function updateSodiumNote() {
     sodiumNote.innerHTML = '';
     sodiumNote.classList.add('hidden');
+    sodiumNote.classList.remove('sodium-note--reserved');
     if (food.sodium == null) return;
     const loggedSodium = Math.round(food.sodium * servings);
-    const highAbs = loggedSodium >= 460;
-    const highShare = remainingBudget > 0 && loggedSodium >= remainingBudget * 0.2;
-    if (!highAbs && !highShare) return;
+    const isSalty = (mg) => mg >= 460 || (remainingBudget > 0 && mg >= remainingBudget * 0.2);
+    if (!isSalty(loggedSodium)) {
+      // Not salty at this amount. If a plausible amount would be, keep the note's
+      // space (invisibly) so the sheet doesn't jump while the quantity changes.
+      if (!isSalty(food.sodium * NOTE_RESERVE_SERVINGS)) return;
+      sodiumNote.classList.add('sodium-note--reserved');
+    }
 
     const wouldExceed = loggedSodium > remainingBudget;
     const pctOfGoal = sodiumGoal > 0 ? Math.round((loggedSodium / sodiumGoal) * 100) : null;
