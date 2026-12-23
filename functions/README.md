@@ -76,14 +76,16 @@ could re-upload an edit made in that window.
 firebase deploy --only functions:aiFoodLookup,functions:deleteAccount
 ```
 
-# Alerts to turn on (Google Cloud console, project `meal-tracker-f3bea`)
+# Alerts (Google Cloud console, project `meal-tracker-f3bea`)
 
-1. **Budget:** Billing → Budgets & alerts → Create. Set a monthly amount, email at 50 / 90 / 100%.
-   An alert does not stop spending. Set a monthly spend limit in the Anthropic console too: that is
-   where AI lookups are billed.
-2. **Errors:** Logging → Logs Explorer → query below → Create alert → email.
+1. **Budget (on):** Billing → Budgets & caps. Monthly, emails billing admins at 50 / 90 / 100%.
+   An alert does not stop spending. AI lookups are billed by Anthropic, where a monthly spend limit
+   (a hard stop: lookups fail until it resets or is raised) and a warning email are set in the
+   console under Spend limits. Raise the limit before raising `GLOBAL_DAILY_CAP`.
+2. **Errors (on since 22 Dec 2026):** Monitoring → Alerting → Policies → "Meal Tracker: AI limit or
+   failed account deletion". Emails at most once an hour when a log line matches:
    ```
-   resource.type="cloud_run_revision" severity>=ERROR
+   resource.type="cloud_run_revision"
    ("AI GLOBAL CAP" OR "ACCOUNT DELETION FAILED")
    ```
 
