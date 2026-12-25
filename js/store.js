@@ -929,7 +929,8 @@ export function removeRecentFood(mealType, foodName) {
 
 // ── Daily Totals ──
 
-export function getDayTotals(dateStr) {
+// `mealTypes` limits the total to those meals (default: the whole day).
+export function getDayTotals(dateStr, mealTypes = null) {
   const day = getDay(dateStr);
   // sodiumIncomplete: true if ANY logged food has no known sodium value. The
   // sodium total only sums what's known — it must never silently read as a
@@ -938,6 +939,7 @@ export function getDayTotals(dateStr) {
   // fiberIncomplete / satFatIncomplete follow the same rule (an unknown is not a zero).
   const totals = { calories: 0, protein: 0, carbs: 0, fat: 0, addedSugars: 0, sodium: 0, sodiumIncomplete: false, fiber: 0, fiberIncomplete: false, saturatedFat: 0, satFatIncomplete: false, caffeine: 0, caffeineIncomplete: false };
   for (const mealType of Object.keys(day.meals)) {
+    if (mealTypes && !mealTypes.includes(mealType)) continue;
     for (const food of day.meals[mealType]) {
       // Enrich food with latest COMMON_FOODS data (fills in missing fields like addedSugars)
       const commonFood = getCommonFood(food.name);

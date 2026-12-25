@@ -1542,6 +1542,54 @@ input, select, textarea { font-size: max(16px, 1em); }
 }
 .week-bars__days span { flex: 1; text-align: center; }
 
+/* Compared with your usual (Trends): picture + colour = target, words = usual */
+.cmp {
+  --cmp-fill: color-mix(in srgb, var(--ink-2) 72%, var(--surface));
+  --cmp-past: color-mix(in srgb, var(--ink-3) 38%, var(--surface));
+  margin: 14px 14px 0; padding: 18px 16px;
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-lg);
+}
+.cmp__part + .cmp__part { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--hair-2); }
+.cmp__head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.cmp__hed { font-size: 16px; font-weight: 600; letter-spacing: -0.2px; line-height: 1.25; color: var(--ink); }
+.cmp__vs { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.cmp__sub { font-size: 12.5px; line-height: 1.4; color: var(--ink-2); margin-top: 2px; }
+.cmp__key { display: inline-block; vertical-align: middle; margin: -2px 4px 0 7px; }
+.cmp__key--tick { width: 2px; height: 13px; border-radius: 1px; background: var(--ink); }
+.cmp__key--line { width: 14px; border-top: 1.5px dashed var(--ink-2); }
+.cmp__rows { margin-top: 8px; }
+.cmp__row {
+  display: grid; grid-template-columns: 106px minmax(0, 1fr) 72px;
+  align-items: center; column-gap: 10px; min-height: 52px;
+  font-size: 13px;
+}
+.cmp__name { display: block; line-height: 1.3; color: var(--ink-2); }
+.cmp__val {
+  display: block; line-height: 1.3; white-space: nowrap;
+  font-size: 15px; font-weight: 600; letter-spacing: -0.2px;
+  font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.cmp__val small { font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--ink-2); }
+.cmp__usual { font-size: 12px; color: var(--ink-2); }
+.cmp__say { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink); }
+.cmp__say--quiet { color: var(--ink-2); }
+.cmp__track { position: relative; height: 8px; border-radius: 4px; background: var(--hair); }
+.cmp__fill { height: 100%; border-radius: 4px; background: var(--cmp-fill); }
+.cmp__tick {
+  position: absolute; top: -5px; width: 2px; height: 18px; margin-left: -1px;
+  border-radius: 1px; background: var(--ink); box-shadow: 0 0 0 2px var(--surface);
+}
+.cmp__weeks { position: relative; display: flex; align-items: flex-end; gap: 6px; height: 40px; }
+.cmp__weeks .cmp__bar { flex: 1; border-radius: 4px 4px 0 0; background: var(--cmp-past); }
+.cmp__weeks .cmp__bar:nth-child(4) { background: var(--cmp-fill); }
+.cmp__weeks .cmp__bar--none { height: 3px; border-radius: 1px; }
+.cmp__target { position: absolute; left: -3px; right: -3px; border-top: 1.5px dashed var(--ink-2); }
+.cmp .is-met .cmp__fill, .cmp .is-met .cmp__bar:nth-child(4) { background: var(--good); }
+.cmp .is-over .cmp__fill, .cmp .is-over .cmp__bar:nth-child(4) { background: var(--warn); }
+.cmp__note { font-size: 12px; line-height: 1.45; color: var(--ink-2); margin-top: 8px; }
+
 /* Profile button: centre the icon / initial (the old side padding clipped the icon). */
 .btn-profile { display: inline-flex; align-items: center; justify-content: center; padding: 0; flex: none; }
 

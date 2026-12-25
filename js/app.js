@@ -4,6 +4,7 @@ import { searchCommonFoods, searchFoodsFromAPI, lookupBarcode, debounce, getComm
 import * as ui from './ui.js';
 import * as fb from './firebase.js';
 import * as opp from './opportunity.js';
+import { buildCompareContext, getComparison } from './compare.js';
 import * as glu from './glucose.js';
 import * as gdmUi from './gdm-ui.js';
 import { initSW } from './sw-manager.js';
@@ -1235,6 +1236,10 @@ function renderTrends() {
     return { date, logged, totals: { ...store.getDayTotals(date), water: day.water || 0 } };
   });
   const bars = ui.renderWeekBars(days, goals);
+  let compare = null;
+  try {
+    compare = ui.renderCompareCard(getComparison(buildCompareContext(today)));
+  } catch (e) { logError('compare', e); }
 
   if (gdm) {
     // Blood sugar first; weight is a plain log, lower down.
@@ -1242,16 +1247,19 @@ function renderTrends() {
     const recent = glu.readingsSince(store.getGlucoseReadings(), Date.now() - days14 * 864e5);
     container.appendChild(gdmUi.renderGlucoseStats(glu.summarize(recent, gdmCtx.targets), days14));
     container.appendChild(gdmUi.renderFoodsCard(glu.groupLearned(gdmCtx.learned), { onExport: () => openCareReport() }));
+    if (compare) container.appendChild(compare);
     container.appendChild(bars);
     const readingsLog = gdmUi.renderReadingsLog(recent, gdmCtx.targets, { onOpen: (r) => openReadingSheet(r) });
     if (readingsLog) container.appendChild(readingsLog);
     container.appendChild(section);
   } else if (goals.nursing) {
     // Eating and drinking enough first; weight is a plain log, lower down.
+    if (compare) container.appendChild(compare);
     container.appendChild(bars);
     container.appendChild(ui.renderNursingFoodsCard());
     container.appendChild(section);
   } else {
+    if (compare) container.appendChild(compare);
     container.appendChild(section);
     container.appendChild(bars);
   }

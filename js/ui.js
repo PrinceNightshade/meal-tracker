@@ -440,6 +440,110 @@ export function renderWeekBars(days, goals) {
   return card;
 }
 
+// ── Compared with your usual (Trends) ──
+// Draws the model from js/compare.js. One rule keeps it readable: the picture
+// and its colour are the user's TARGET, the words on the right are their USUAL.
+
+const fmtNum = (n) => Math.round(n).toLocaleString('en-US');
+
+function compareValue(row) {
+  const unit = row.unit === '%' ? '%' : row.unit ? ` ${row.unit}` : '';
+  const value = row.value === null ? '\u2014' : `${row.approx ? '~' : ''}${fmtNum(row.value)}`;
+  return el('div', {}, [
+    el('span', { className: 'cmp__name', textContent: row.label }),
+    el('span', { className: 'cmp__val' }, [
+      value,
+      el('small', { textContent: `${row.target ? ` / ${fmtNum(row.target)}` : ''}${unit}` }),
+    ]),
+  ]);
+}
+
+function compareSay(row) {
+  return el('span', { className: `cmp__say${/^\d/.test(row.say) ? '' : ' cmp__say--quiet'}`, textContent: row.say });
+}
+
+function compareTrack(row) {
+  if (!row.target) {
+    return el('span', { className: 'cmp__usual', textContent: row.usual === null ? '' : `usually ${fmtNum(row.usual)}` });
+  }
+  const pct = (n) => `${Math.min(100, (n / row.target) * 100)}%`;
+  const fill = el('div', { className: 'cmp__fill' });
+  fill.style.width = pct(row.value);
+  const track = el('div', {
+    className: `cmp__track${row.state ? ` is-${row.state}` : ''}`,
+    role: 'img',
+    'aria-label': `${fmtNum(row.value)} of ${fmtNum(row.target)}${row.usual === null ? '' : `, usually ${fmtNum(row.usual)} by now`}`,
+  }, [fill]);
+  if (row.usual !== null) {
+    const tick = el('div', { className: 'cmp__tick' });
+    tick.style.left = pct(row.usual);
+    track.appendChild(tick);
+  }
+  return track;
+}
+
+function compareWeekBars(row) {
+  const scale = Math.max(row.target || 0, ...row.weeks.map(w => w || 0), 1) * 1.06;
+  const chart = el('div', {
+    className: `cmp__weeks${row.state ? ` is-${row.state}` : ''}`,
+    role: 'img',
+    'aria-label': `Weekly averages, oldest first: ${row.weeks.map(w => (w === null ? 'too little logged' : fmtNum(w))).join(', ')}${row.target ? `. Target ${fmtNum(row.target)}` : ''}`,
+  }, row.weeks.map(w => {
+    const bar = el('div', { className: `cmp__bar${w === null ? ' cmp__bar--none' : ''}` });
+    if (w !== null) bar.style.height = `${(w / scale) * 100}%`;
+    return bar;
+  }));
+  if (row.target) {
+    const line = el('div', { className: 'cmp__target' });
+    line.style.bottom = `${(row.target / scale) * 100}%`;
+    chart.appendChild(line);
+  }
+  return chart;
+}
+
+function comparePart({ title, versus, sub, key, rows, picture, note, usageEl }) {
+  return el('section', { className: 'cmp__part', 'data-usage-el': usageEl }, [
+    el('div', { className: 'cmp__head' }, [
+      el('h3', { className: 'cmp__hed', textContent: title }),
+      versus ? el('span', { className: 'cmp__vs', textContent: versus }) : null,
+    ]),
+    sub ? el('p', { className: 'cmp__sub' }, [
+      sub,
+      ...(key ? [el('span', { className: `cmp__key cmp__key--${key.mark}` }), key.text] : []),
+    ]) : null,
+    rows.length ? el('div', { className: 'cmp__rows' }, rows.map(row =>
+      el('div', { className: 'cmp__row' }, [compareValue(row), picture(row), compareSay(row)]))) : null,
+    note ? el('p', { className: 'cmp__note', textContent: note }) : null,
+  ]);
+}
+
+export function renderCompareCard({ today, week, starter }) {
+  const card = el('div', { className: 'cmp', 'data-usage-section': 'compare' });
+  if (starter) {
+    card.appendChild(comparePart({ title: 'Compared with your usual', rows: [], note: starter, usageEl: 'compare-starter' }));
+    return card;
+  }
+  if (today) {
+    card.appendChild(comparePart({
+      title: 'Today so far',
+      versus: today.hasUsual ? 'vs usual' : '',
+      sub: `${today.meals}.`,
+      key: today.hasUsual ? { mark: 'tick', text: 'usual by now' } : null,
+      rows: today.rows, picture: compareTrack, note: today.note, usageEl: 'compare-today',
+    }));
+  }
+  if (week) {
+    card.appendChild(comparePart({
+      title: 'Last 7 days',
+      versus: week.versus,
+      sub: week.rows.length ? 'Daily average, week by week.' : '',
+      key: week.rows.some(r => r.target) ? { mark: 'line', text: 'target' } : null,
+      rows: week.rows, picture: compareWeekBars, note: week.note, usageEl: 'compare-week',
+    }));
+  }
+  return card;
+}
+
 // ── Nursing nutrients (Trends, nursing mode) ──
 // Calcium, iodine, choline and DHA matter more while nursing, but food-database
 // coverage for them is too sparse to total honestly. So, like potassium, they are
