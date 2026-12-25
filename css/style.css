@@ -1658,6 +1658,17 @@ input, select, textarea { font-size: max(16px, 1em); }
 .bs-chip.is-low { border-color: var(--over); }
 .bs-chip.is-low b { color: var(--over); }
 
+/* Carb budgets not entered yet (Daily note + You section) */
+.carb-setup__hed { font-size: 15px; font-weight: 600; color: var(--ink); margin: 0 0 2px; }
+.carb-setup__body { font-size: 13px; line-height: 1.45; color: var(--ink-2); margin: 0; }
+.carb-setup__actions { display: flex; align-items: center; margin-top: 6px; }
+.carb-setup__hide {
+  min-height: 44px; padding: 0 12px 0 0; border: 0; background: none;
+  color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer;
+}
+[data-usage-section="goals-gdm"] { scroll-margin-top: 90px; }
+[data-usage-section="goals-gdm"] .carb-setup__body { margin-bottom: 8px; }
+
 /* Low / very high reading: what to do now (reading sheet + Daily strip) */
 .bs-alert {
   margin: 8px 0 12px; padding: 10px 12px;

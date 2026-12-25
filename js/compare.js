@@ -84,7 +84,7 @@ function nutrientsFor(goals) {
       // No daily carb target on purpose: budgets are per meal (and shown on the
       // meal cards), and a daily limit could push toward eating too few.
       { key: 'carbs', label: 'Carbs', unit: 'g', kind: null, target: null },
-      { ...protein, target: pos(goals.protein, 150) },
+      { ...protein, target: pos(goals.protein, 90) },
       fiber,
     ];
   }

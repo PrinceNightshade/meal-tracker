@@ -192,35 +192,37 @@ export function getCommonFood(foodName) {
   return COMMON_FOODS.find(f => f.name.toLowerCase() === nameLower) || null;
 }
 
-// Lightweight protein-aware lower-sodium swap suggestion, shown as a soft note
-// in the serving picker for a salty pick. Looks for a COMMON_FOODS item that
-// shares vocabulary with the food's name (a rough category match), cuts
-// sodium meaningfully, and has comparable-or-better protein — the trap this
-// guards against is a salty high-protein convenience food. Returns null
-// (never a forced/bad suggestion) when nothing clean turns up. Named dishes sit it out:
-// sharing the word "rice" or "with" doesn't make a croissant a swap for pozole.
-const namedDishes = new Set(NAMED_DISHES.map(f => f.name));
+// Lower-sodium swap, shown as a soft note in the serving picker for a salty pick.
+// A short hand-written list on purpose: it used to be guessed from shared words, which
+// offered soy milk for soy sauce and a 1,050 mg sandwich for a Reuben. A swap must be
+// the same kind of food, low in sodium outright (LOW_SODIUM_MG) and hold its protein.
+// Mixed dishes and anything unlisted get no suggestion.
+export const LOW_SODIUM_MG = 140; // FDA "low sodium", per serving
+const SODIUM_SWAPS = [
+  { is: /\bcottage cheese\b/, to: 'Greek Yogurt (plain, nonfat)' },
+  { is: /\bchicken\b.*\b(rotisserie|nuggets?|tenders?|strips?|fried|breaded|popcorn|deli|sliced|pieces)\b|\b(rotisserie|fried|breaded|popcorn|deli|sliced)\b.*\bchicken\b/, to: 'Chicken Breast (grilled)' },
+  { is: /\bturkey\b.*\b(deli|sliced|slices|smoked|honey)\b|\b(deli|sliced|smoked|honey)\b.*\bturkey\b/, to: 'Turkey Breast (roasted)' },
+  { is: /\b(ham|canadian bacon|pulled pork)\b/, not: /\b(turkey|chicken|beef|lamb|halal|kosher)\b/, to: 'Pork Tenderloin (roasted)' },
+  { is: /\blox\b|\b(smoked|teriyaki|cured|canned)\b.*\bsalmon\b|\bsalmon\b.*\b(smoked|teriyaki|cured|canned)\b/, to: 'Salmon (baked/grilled)' },
+  { is: /\bamerican cheese\b|\bcheese (slices?|singles?)\b/, to: 'Swiss Cheese' },
+  { is: /\bmashed potato(es)?\b|\broasted potatoes\b/, to: 'Baked Potato (plain)' },
+];
+const MIXED_DISH = /\b(and|with|in|on|sandwich|\w*burger|wrap|subs?|hoagie|pizza|salad|soup|stew|chowder|broth|tacos?|burrito|quesadilla|enchiladas?|nachos|bowl|pasta|rice|noodles?|mein|omelet(te)?|quiche|casserole|bagel|croissant|biscuit|toast|melt|pie|plate|platter|meal|dinner|sauce|gravy|dip|spread|curry|masala|parm\w*|steak|fries|sushi|roll|eggs?|jerky|bacon bits)\b/;
+const MEATLESS = /\b(vegan|vegetarian|veggie|plant|meatless|meat free|tofu|soy|impossible|beyond|dairy free)\b/;
 
 export function findLowerSodiumSwap(food) {
   if (!food || food.sodium == null || food.sodium <= 0 || namedDishes.has(food.name)) return null;
-  const nameWords = normalizeFoodKey(food.name).split(' ').filter(w => w.length > 2);
-  if (nameWords.length === 0) return null;
-
-  let best = null;
-  let bestScore = 0;
-  for (const candidate of COMMON_FOODS) {
-    if (candidate.sodium == null || namedDishes.has(candidate.name)) continue;
-    if (candidate.name.toLowerCase() === food.name.toLowerCase()) continue;
-    if (candidate.sodium >= food.sodium * 0.7) continue; // want a meaningful cut, not marginal
-    if ((candidate.protein || 0) < (food.protein || 0) * 0.85) continue; // comparable-or-better protein
-
-    const score = nameWords.reduce((s, w) => s + (candidate.tags.includes(w) ? 1 : 0), 0);
-    if (score > bestScore) { bestScore = score; best = candidate; }
-  }
-  if (!best || bestScore === 0) return null;
-  const { tags, ...clean } = best;
+  const key = normalizeFoodKey(food.name);
+  if (/[&+]/.test(food.name) || MIXED_DISH.test(key) || MEATLESS.test(key)) return null;
+  const rule = SODIUM_SWAPS.find(r => r.is.test(key) && !(r.not && r.not.test(key)));
+  const swap = rule && getCommonFood(rule.to);
+  if (!swap || swap.sodium == null || swap.sodium > LOW_SODIUM_MG) return null;
+  if (swap.sodium > food.sodium * 0.5) return null; // a real cut, not a marginal one
+  if ((swap.protein || 0) < (food.protein || 0) * 0.85) return null;
+  const { tags, ...clean } = swap;
   return clean;
 }
+const namedDishes = new Set(NAMED_DISHES.map(f => f.name));
 
 // ── USDA FoodData Central ──
 

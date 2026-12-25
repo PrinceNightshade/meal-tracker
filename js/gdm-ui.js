@@ -58,14 +58,32 @@ export function renderGlucoseStrip(readings, targets, { onAdd, onOpen, showGuida
   ]);
 }
 
+// Shown on today until she enters a carb number or hides it. Budgets have no
+// default, so this says what to ask for and where to put it.
+export function renderCarbSetupNote({ onEnter, onHide }) {
+  return el('div', { className: 'bs-strip carb-setup', 'data-usage-section': 'carb-setup' }, [
+    el('p', { className: 'carb-setup__hed', textContent: 'Add your carb numbers' }),
+    el('p', { className: 'carb-setup__body', textContent: 'Ask your care team how many grams of carbs to have at each meal and for snacks, then enter them here. Until then, meals show carbs without a budget.' }),
+    el('div', { className: 'carb-setup__actions' }, [
+      el('button', { className: 'carb-setup__hide', type: 'button', textContent: 'Hide this', onClick: onHide }),
+      el('button', { className: 'bs-add', type: 'button', textContent: 'Enter numbers', onClick: onEnter }),
+    ]),
+  ]);
+}
+
 // ── Reading sheet pieces ──
 
-export function targetLine(value, type, targets) {
+// `pair` (from glucose.pairReading) lets a reading taken off her test time skip the
+// in-range / above verdict: the target is only meant for that time.
+export function targetLine(value, type, targets, pair = null) {
   if (!(value > 0)) return el('p', { className: 'bs-target', textContent: '\u00A0' });
   const target = type === 'fasting' ? targets.fasting : targets.postMeal;
   const label = type === 'fasting' ? 'fasting target' : `${targets.window}-hour target`;
   const guidance = renderGuidance({ value, type });
   if (guidance) return guidance;
+  if (pair && pair.minutesAfter != null && !pair.onTime) {
+    return el('p', { className: 'bs-target', textContent: `Taken ${fmtAfter(pair.minutesAfter)} after eating. Your target of ${target} is for ${targets.window} hour${targets.window === 2 ? 's' : ''} after.` });
+  }
   const inRange = glu.isInRange({ value, type }, targets);
   return el('p', {
     className: `bs-target ${inRange ? 'is-good' : 'is-high'}`,
@@ -114,7 +132,9 @@ export function pairedMealCard({ type, pair, mealType, mealFoods, readingTs, onS
     el('span', { className: 'bs-share__val', textContent: `${Math.round(f.carbs)}g` }),
   ]));
   const lead = glu.creditedFoods(pair);
-  const credit = !lead.length
+  const credit = !pair.onTime
+    ? `Saved, but not counted toward your foods: ${pair.minutesAfter == null ? 'this meal has no time' : 'it wasn\u2019t taken near your test time'}.`
+    : !lead.length
     ? 'No carbs logged for this meal, so it isn\u2019t counted toward any food.'
     : lead.length === 1
       ? `Counts mostly toward ${lead[0].name.toLowerCase()} \u2014 it carried ${pct(lead[0].carbs, pair.totalCarbs)}% of the carbs.`
@@ -137,7 +157,7 @@ export function renderGlucoseNote(insight, mealType) {
   const { rec } = insight;
   if (insight.kind === 'learning') {
     return el('div', { className: 'bs-note bs-note--learning', 'data-usage-el': 'glucose-note' }, [
-      el('p', { className: 'bs-note__learning', textContent: `Still learning how ${rec.name.toLowerCase()} affects you \u00B7 ${rec.n} of ${glu.MIN_PAIRS} meals with a reading after` }),
+      el('p', { className: 'bs-note__learning', textContent: `Still learning how ${rec.name.toLowerCase()} affects you \u00B7 ${rec.n} of ${glu.MIN_PAIRS} meals with a reading at your test time` }),
     ]);
   }
   const note = el('div', { className: 'sodium-note bs-note', 'data-usage-el': 'glucose-note' }, [
@@ -197,10 +217,10 @@ export function renderFoodsCard(groups, { onExport }) {
   const nothing = !groups.high.length && !groups.good.length;
   return el('div', { className: 'daily-summary bs-foods', 'data-usage-section': 'glucose-foods' }, [
     el('h3', { className: 'bs-foods__hed', textContent: 'Your foods & blood sugar' }),
-    ...(nothing ? [el('p', { className: 'bs-foods__sub', textContent: `Log meals and a reading after them. Once a food has ${glu.MIN_PAIRS} meals with a reading, it shows here.` })] : []),
+    ...(nothing ? [el('p', { className: 'bs-foods__sub', textContent: `Log meals and a reading after them. Once a food has ${glu.MIN_PAIRS} meals with a reading at your test time, it shows here.` })] : []),
     ...section('HAS RUN HIGH', groups.high, false),
     ...section('HAS STAYED IN RANGE', groups.good, true),
-    ...(learning ? [el('p', { className: 'bs-foods__learning', textContent: `Still learning ${learning} ${learning === 1 ? 'food' : 'foods'} \u2014 each needs ${glu.MIN_PAIRS} meals with a reading after, mostly agreeing.` })] : []),
+    ...(learning ? [el('p', { className: 'bs-foods__learning', textContent: `Still learning ${learning} ${learning === 1 ? 'food' : 'foods'} \u2014 each needs ${glu.MIN_PAIRS} meals with a reading at your test time, mostly agreeing.` })] : []),
     ...(nothing ? [] : [el('p', { className: 'bs-foods__learning', textContent: 'Patterns in your own log, not medical advice. Share them with your care team.' })]),
     el('button', { className: 'btn-secondary bs-export', type: 'button', textContent: 'Export for your care team', onClick: onExport }),
   ]);
@@ -265,8 +285,8 @@ export function renderReport(data) {
     el('h2', { textContent: 'Patterns in the log' }),
     patterns.length
       ? table(['Food', 'Meal', 'Meals paired', 'Over target', 'Avg after'], patternRows, 'rpt-patterns')
-      : el('p', { className: 'rpt-note', textContent: `No food has ${glu.MIN_PAIRS} meals with a reading after it yet.` }),
-    el('p', { className: 'rpt-note', textContent: `A food is listed once it has ${glu.MIN_PAIRS}+ meals with a reading after, and \u226575% of them agree. A reading counts toward the meal\u2019s main carb source (and any food with at least half as many carbs).` }),
+      : el('p', { className: 'rpt-note', textContent: `No food has ${glu.MIN_PAIRS} meals with a reading at the test time yet.` }),
+    el('p', { className: 'rpt-note', textContent: `A food is listed once it has ${glu.MIN_PAIRS}+ meals with a reading ${glu.ON_TIME[targets.window].join('\u2013')} minutes after eating, and \u226575% of them agree. Readings at other times are listed below but not counted. A reading counts toward the meal\u2019s main carb source (and any food with at least half as many carbs).` }),
     el('h2', { textContent: 'Meals & readings' }),
     table(['Date', 'Meal \u00B7 time', 'Foods', 'Carbs', 'Reading \u00B7 after'], mealRows, 'rpt-meals'),
     el('p', { className: 'rpt-foot', textContent: `\u25B2 above target. \u25BC under ${glu.LOW}. Patterns are from the patient\u2019s own food and glucose log, not a clinical assessment. Carb counts are estimates from food databases and labels.` }),

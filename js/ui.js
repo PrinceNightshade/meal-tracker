@@ -180,7 +180,9 @@ export function getMacroFooterStatus(totals, goals) {
     // Known sodium is a floor, so an overage on known data is genuine.
     sodiumHigh: nursing && sodium > sodiumGoal * MACRO_FOOTER_THRESHOLD,
     carbs, fat, satFat, satFatIncomplete, carbsGoal, fatGoal, satFatGoal,
-    carbsHigh: carbs > carbsGoal * MACRO_FOOTER_THRESHOLD,
+    // GDM: carbs are budgeted per meal by her care team. A daily "too many" warning
+    // could push toward eating too few.
+    carbsHigh: !(goals.gdm && !nursing) && carbs > carbsGoal * MACRO_FOOTER_THRESHOLD,
     // Keys off KNOWN saturated fat only (unknowns are never guessed at). The
     // total sums known values, so when some items are unknown it is a floor:
     // exceeding the limit on known data alone is a genuine overage, never a
@@ -219,6 +221,8 @@ export function getMacroFooterText(totals, goals) {
     // Don't claim "in range" while saturated fat is partly unknown.
     return `Carbs ${carbs}g \u00B7 Fat ${fat}g`;
   }
+  // GDM: no verdict on the day's carbs in either direction (too few is a risk too).
+  if (goals.gdm) return `Carbs ${carbs}g \u00B7 Fat ${fat}g`;
   return `\u2713 Carbs ${carbs}g \u00B7 Fat ${fat}g \u2014 in range`;
 }
 
@@ -243,7 +247,7 @@ export function renderMacroFooter(totals, goals) {
   const satFatCard = renderMacroCard('SATURATED FAT', satFat, satFatGoal, 'g', true, { incomplete: satFatIncomplete, missing: 'saturated fat' });
   satFatCard.classList.add('macro-card--span');
   const detail = el('div', { className: 'macro-row macro-row--footer' }, [
-    renderMacroCard('CARBS', carbs, carbsGoal, 'g', false, { bloom: false }),
+    renderMacroCard('CARBS', carbs, carbsGoal, 'g', false, { bloom: false, overIsFine: !!goals.gdm && !st.nursing }),
     renderMacroCard('FAT', fat, fatGoal, 'g', false, { bloom: false }),
     satFatCard,
     ...(st.nursing ? [
@@ -606,7 +610,7 @@ export function renderOpportunityCard(opportunity) {
 
     const chartEl = el('div', { className: 'insight-card__chart' });
     values.forEach((v, i) => {
-      const h = v > 0 ? Math.round(20 + ((v - min) / range) * 44) : 6;
+      const h = v > 0 ? Math.round(14 + ((v - min) / range) * 34) : 6; // 48px at most: what fits the box
       const bar = el('div', { className: `bar${highlight && highlight[i] ? ' ' + hlClass : ''}` });
       bar.style.setProperty('--h', `${h}px`);
       bar.appendChild(el('span', { textContent: (labels && labels[i]) || '' }));

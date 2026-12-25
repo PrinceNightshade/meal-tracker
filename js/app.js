@@ -385,6 +385,20 @@ function renderDaily() {
       onOpen: (r) => openReadingSheet(r),
       showGuidance: currentDate === ui.todayStr(),
     }));
+    if (!store.hasCarbBudgets() && !goals.carbNoteHidden && currentDate === ui.todayStr()) {
+      container.appendChild(gdmUi.renderCarbSetupNote({
+        onEnter: () => {
+          switchView('goals');
+          ui.$('[data-usage-section="goals-gdm"]')?.scrollIntoView({ block: 'start' });
+        },
+        onHide: () => {
+          const updated = { ...store.getGoals(), carbNoteHidden: true };
+          store.saveGoals(updated);
+          fb.pushGoals(updated);
+          render();
+        },
+      }));
+    }
   }
 
   if (nursing) {
@@ -666,7 +680,9 @@ function openReadingSheet(existing = null) {
     if (!quiet) {
       closeModal();
       render();
-      showToast(glu.isInRange(existing, targets) ? `${v} \u2014 in range` : glu.isLow(existing) ? `${v} saved \u2014 that\u2019s low` : `${v} saved`);
+      const p = glu.pairReading(existing, store.getDay, targets);
+      const offTime = p && p.minutesAfter != null && !p.onTime;
+      showToast(glu.isInRange(existing, targets) && !offTime ? `${v} \u2014 in range` : glu.isLow(existing) ? `${v} saved \u2014 that\u2019s low` : `${v} saved`);
     }
     return true;
   }
@@ -684,11 +700,11 @@ function openReadingSheet(existing = null) {
 
   function refresh() {
     const v = value();
-    targetSlot.replaceChildren(gdmUi.targetLine(v, type, targets));
     const mealType = glu.mealTypeForReading(type);
     const mealFoods = mealType ? (store.getDay(date).meals[mealType] || []) : [];
     const candidate = { type, value: v || 0, ts: tsNow() };
     const pair = mealType ? glu.pairReading(candidate, store.getDay, targets) : null;
+    targetSlot.replaceChildren(gdmUi.targetLine(v, type, targets, pair));
     pairSlot.replaceChildren(gdmUi.pairedMealCard({
       type, pair, mealType, mealFoods, readingTs: candidate.ts,
       // Keep the reading, then log the meal it follows.
@@ -830,7 +846,7 @@ function renderGoals() {
     usage.track('goals_change', { field: 'mode' });
     renderGoals();
     showToast(mode === 'nursing' ? `Nursing mode on \u2014 calorie floor ${updated.calories}`
-      : mode === 'gdm' ? (updated.preGdm ? `GDM mode on \u2014 calories raised to ${updated.calories}, no deficit` : 'GDM mode on \u2014 log blood sugar from Daily')
+      : mode === 'gdm' ? (updated.preGdm?.calories ? `GDM mode on \u2014 calories raised to ${updated.calories}, no deficit` : 'GDM mode on \u2014 log blood sugar from Daily')
       : 'Standard mode');
   };
   const modeHints = {
@@ -989,6 +1005,7 @@ function renderGoals() {
       if (k === 'weightGoal') return; // handled in its own section
       const val = inp.value.trim();
       updated[k] = parseInt(val) || 0;
+      if (/^carbs[A-Z]/.test(k) && updated[k] > 0) updated.carbsEntered = true;
       if (updated[k] !== (before[k] ?? store.DEFAULT_GOALS[k])) usage.track('goals_change', { field: k });
     });
     store.saveGoals(updated);
@@ -1122,7 +1139,7 @@ function renderGoals() {
     const t = store.getGlucoseTargets();
     const numRow = (label, key, value) => ui.el('div', { className: 'goal-row' }, [
       ui.el('label', { textContent: label }),
-      ui.el('input', { type: 'number', className: 'input-goal', value: String(value), dataset: { key }, onBlur: (e) => saveNutritionGoals(e.target) }),
+      ui.el('input', { type: 'number', className: 'input-goal', value: String(value), placeholder: 'Not set', 'aria-label': label, dataset: { key }, onBlur: (e) => saveNutritionGoals(e.target) }),
     ]);
     const setWindow = (hrs, btn) => {
       const cur = store.getGoals();
@@ -1148,12 +1165,15 @@ function renderGoals() {
       ]),
       numRow('Fasting target (under, mg/dL)', 'glucoseFasting', t.fasting),
       numRow(`After-meal target (under, mg/dL)`, 'glucosePostMeal', t.postMeal),
+      ui.el('p', { className: 'usage-setting__hint', textContent: 'The blood sugar targets above are common starting points. Use your care team\u2019s numbers if they differ.' }),
       ui.el('div', { className: 'goal-divider' }),
+      ui.el('p', { className: 'carb-setup__hed', textContent: 'Carb budgets' }),
+      ui.el('p', { className: 'carb-setup__body', textContent: 'Ask your OB, dietitian or diabetes educator how many grams of carbs to have at each meal, and for all your snacks together. Enter their numbers here. Until then, meals show carbs without a budget.' }),
+      ui.el('p', { className: 'carb-setup__body', textContent: 'Don\u2019t cut carbs on your own. Pregnancy guidelines set a minimum of 175 g a day.' }),
       numRow('Breakfast carbs (g)', 'carbsBreakfast', store.getMealCarbTarget('breakfast') ?? ''),
       numRow('Lunch carbs (g)', 'carbsLunch', store.getMealCarbTarget('lunch') ?? ''),
       numRow('Dinner carbs (g)', 'carbsDinner', store.getMealCarbTarget('dinner') ?? ''),
-      numRow('Snack carbs (g)', 'carbsSnack', store.getMealCarbTarget('snacks') ?? ''),
-      ui.el('p', { className: 'usage-setting__hint', textContent: 'Common starting points. Use the numbers your OB or diabetes educator gave you.' }),
+      numRow('All snacks together (g)', 'carbsSnack', store.getMealCarbTarget('snacks') ?? ''),
     ]);
     const gdmSummary = `Fasting <${t.fasting} · after meals <${t.postMeal} · ${t.window} hr`;
     container.appendChild(ui.collapsible('Blood Sugar & Carbs', gdmSummary, gdmContent, { startOpen: true, usageSection: 'goals-gdm' }));

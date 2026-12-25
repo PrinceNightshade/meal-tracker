@@ -8,7 +8,10 @@
 //   1. PAIR: each after-meal reading is matched to that day's meal of the same
 //      type. When the meal's foods carry an `eatenAt` time (stamped at log, or
 //      taken from a meal photo), the reading must fall 20 min – 4 h after it;
-//      older foods without a time fall back to "same day, same meal".
+//      older foods without a time fall back to "same day, same meal". Only a
+//      reading taken AT HER TEST TIME (ON_TIME) teaches anything about a food: blood
+//      sugar falls on its own, so 130 three hours later says nothing about the
+//      1-hour target, and counting it would make a food look safer than it is.
 //   2. CREDIT: the reading is credited to the meal's main carb source, plus any
 //      food carrying at least half as many carbs as it (a co-lead, e.g. rice +
 //      naan). Rice + tikka masala (45 g vs 18 g) credits only the rice — so a
@@ -43,6 +46,14 @@ export const CO_LEAD = 0.5;          // a food is credited if it has ≥ half th
 export const VERDICT_SHARE = 0.75;   // share of its meals that must agree
 const PAIR_MIN_MS = 20 * 60 * 1000;
 const PAIR_MAX_MS = 4 * 60 * 60 * 1000;
+
+// Minutes after eating that count as "at" the 1- or 2-hour test.
+export const ON_TIME = { 1: [45, 90], 2: [105, 150] };
+
+export function isOnTime(minutesAfter, window = 1) {
+  const [from, to] = ON_TIME[window === 2 ? 2 : 1];
+  return minutesAfter != null && minutesAfter >= from && minutesAfter <= to;
+}
 
 export const DEFAULT_TARGETS = { fasting: 95, postMeal: 140, window: 1 };
 
@@ -181,6 +192,7 @@ export function pairReading(reading, getDay, targets = DEFAULT_TARGETS) {
     mealType,
     eatenAt: eaten,
     minutesAfter,
+    onTime: isOnTime(minutesAfter, targets.window),
     totalCarbs: Math.round(totalCarbs),
     foods: shares,
     high: isHigh(reading, targets),
@@ -189,21 +201,19 @@ export function pairReading(reading, getDay, targets = DEFAULT_TARGETS) {
 }
 
 // Every after-meal reading paired with its meal. One reading per meal: when
-// several match the same meal, the first one after eating wins (that's the
-// test her care team asked for).
+// several match the same meal, the first one at her test time wins, else the
+// first after eating.
 export function pairAll(readings, getDay, targets = DEFAULT_TARGETS) {
   const sorted = [...(readings || [])].sort((a, b) => a.ts - b.ts);
-  const used = new Set();
-  const pairs = [];
+  const byMeal = new Map();
   for (const r of sorted) {
     const p = pairReading(r, getDay, targets);
     if (!p) continue;
     const k = `${p.date}|${p.mealType}`;
-    if (used.has(k)) continue;
-    used.add(k);
-    pairs.push(p);
+    const kept = byMeal.get(k);
+    if (!kept || (p.onTime && !kept.onTime)) byMeal.set(k, p);
   }
-  return pairs;
+  return [...byMeal.values()];
 }
 
 // The foods a paired reading counts toward (see CREDIT above).
@@ -213,10 +223,10 @@ export function creditedFoods(pair) {
   return pair.foods.filter(f => f.carbs > 0 && f.carbs >= top * CO_LEAD);
 }
 
-// Per-food record from the pairs. Returns { [foodKey]: record }.
+// Per-food record from the on-time pairs. Returns { [foodKey]: record }.
 export function learnFoods(pairs) {
   const out = {};
-  for (const p of pairs || []) {
+  for (const p of (pairs || []).filter(x => x.onTime)) {
     for (const f of creditedFoods(p)) {
       const rec = out[f.key] || (out[f.key] = {
         key: f.key, name: f.name, n: 0, high: 0, low: 0, inRange: 0, sum: 0, byMeal: {}, food: f.food, lastDate: '',

@@ -62,10 +62,12 @@ export const DEFAULT_GOALS = {
   glucoseFasting: 95,     // mg/dL, fasting target (in range = strictly under)
   glucosePostMeal: 140,   // mg/dL, after-meal target (140 pairs with a 1-hour test)
   postMealWindow: 1,      // hours after eating she tests: 1 or 2
-  carbsBreakfast: 30,
-  carbsLunch: 30,
-  carbsDinner: 30,
-  carbsSnack: 15,
+  // Grams per meal, 0 = not set. No default on purpose: the app never invents a
+  // carb limit in pregnancy, she enters her care team's numbers.
+  carbsBreakfast: 0,
+  carbsLunch: 0,
+  carbsDinner: 0,
+  carbsSnack: 0,          // all of the day's snacks together
   usageEnabled: false, // opt-in "Record how I use the app" (see usage.js) — account-level, syncs with goals
 };
 
@@ -73,6 +75,12 @@ export const DEFAULT_GOALS = {
 // calorie field tells the user to overwrite it with their provider's number.
 export const NURSING_EXTRA_KCAL = 400;   // added to maintenance (TDEE)
 export const NURSING_DEFAULT_PROTEIN = 90;
+
+// GDM: the untouched 150 g protein goal is a weight-loss number. Published pregnancy
+// figures run from a 71 g minimum to 80-100 g. Carbs: pregnancy guidance (DRI) sets a
+// 175 g/day MINIMUM, so a suggested goal never goes under it.
+export const GDM_DEFAULT_PROTEIN = 90;
+export const PREGNANCY_MIN_CARBS = 175;
 
 // Foods that very likely contain caffeine. Used ONLY to mark a caffeine total as
 // incomplete when one of these is logged without a known value (never to guess
@@ -260,7 +268,7 @@ export function getSuggestedGoals() {
     calories: targetCals,
     // ~30% protein, ~40% carbs, ~30% fat
     protein: Math.round((targetCals * 0.3) / 4),
-    carbs: Math.round((targetCals * 0.4) / 4),
+    carbs: Math.max(goals.gdm ? PREGNANCY_MIN_CARBS : 0, Math.round((targetCals * 0.4) / 4)),
     fat: Math.round((targetCals * 0.3) / 9),
     tdee,
     bmr,
@@ -302,10 +310,11 @@ export function goalsForMode(current, mode, est) {
   } else if (mode === 'gdm') {
     next.gdm = true;
     // A calorie goal left over from weight loss would be a deficit in pregnancy.
-    if (est && next.calories < est.tdee) {
-      next.preGdm = { calories: next.calories };
-      next.calories = est.tdee;
-    }
+    const lifted = est && next.calories < est.tdee;
+    const protein = next.protein === DEFAULT_GOALS.protein;
+    if (lifted || protein) next.preGdm = {};
+    if (lifted) { next.preGdm.calories = next.calories; next.calories = est.tdee; }
+    if (protein) { next.preGdm.protein = next.protein; next.protein = GDM_DEFAULT_PROTEIN; }
   }
   return next;
 }
@@ -791,11 +800,20 @@ export function getGlucoseTargets() {
   };
 }
 
+// Until Dec 2026 the app filled in 30/30/30/15 itself, and saving any goal stored it.
+// That exact set without `carbsEntered` is the old default, not her care team's plan.
+const OLD_CARB_DEFAULTS = { carbsBreakfast: 30, carbsLunch: 30, carbsDinner: 30, carbsSnack: 15 };
+
 export function getMealCarbTarget(mealType) {
   const g = getGoals();
   const key = MEAL_CARB_KEYS[mealType];
-  const v = key ? (g[key] ?? DEFAULT_GOALS[key]) : null;
-  return v > 0 ? v : null;
+  if (!key) return null;
+  if (!g.carbsEntered && Object.entries(OLD_CARB_DEFAULTS).every(([k, v]) => (g[k] ?? v) === v)) return null;
+  return g[key] > 0 ? g[key] : null;
+}
+
+export function hasCarbBudgets() {
+  return Object.keys(MEAL_CARB_KEYS).some(m => getMealCarbTarget(m) != null);
 }
 
 export function getGlucoseReadings() {

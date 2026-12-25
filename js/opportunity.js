@@ -94,7 +94,7 @@ function detectProteinShort(ctx) {
     tone: 'warn',
     eyebrow: `OPPORTUNITY · LAST ${ctx.windowDays} DAYS`,
     headline: `Protein fell short ${under} of ${logged.length} days`,
-    sub: ctx.goals.nursing || ctx.goals.gdm
+    sub: ctx.goals.nursing
       ? 'Adding a protein source to each meal is the simplest lift.'
       : `Adding a protein source to each meal keeps you fuller and protects muscle while losing.`,
     series: seriesFrom(ctx.days, d => d.totals.protein, d => d.hasFood && (d.totals.protein || 0) >= goal, 'g'),
@@ -135,13 +135,21 @@ function detectLowFiberWeek(ctx) {
 // coverage, esp. for packaged/restaurant foods, is too sparse to total honestly),
 // so instead we surface a few genuinely potassium-rich WHOLE foods (reliable USDA
 // values) as guidance when sodium is high — the moment it matters most.
-const POTASSIUM_RICH = [
-  'a baked potato with skin (~925mg)',
-  '½ cup white beans (~600mg)',
-  '½ an avocado (~485mg)',
-  'a banana (~420mg)',
-  '½ cup cooked spinach (~420mg)',
-  'plain yogurt (~380mg)',
+// `sodium` is mg for the portion named, so a test can keep salty picks off this
+// card. Portion and preparation matter: canned white beans carry ~445mg of sodium.
+export const POTASSIUM_RICH = [
+  { text: 'a baked potato with skin (~925mg)', sodium: 17 },
+  { text: '½ cup white beans cooked without salt (~500mg)', sodium: 5 },
+  { text: '½ an avocado (~485mg)', sodium: 7 },
+];
+
+// Protein foods safe to name on a high-sodium card. `sodium` is mg per serving
+// (USDA FoodData Central). Cottage cheese was here until Dec 2026: 700-900mg a cup.
+export const LOW_SODIUM_PROTEINS = [
+  { text: 'plain Greek yogurt', sodium: 82 },            // 1 cup
+  { text: 'unsalted edamame', sodium: 12 },              // ½ cup
+  { text: 'lentils cooked without salt', sodium: 4 },    // 1 cup
+  { text: 'plain roasted chicken', sodium: 126 },        // 6 oz breast; rotisserie is ~560
 ];
 
 function detectHighSodiumWeek(ctx) {
@@ -150,7 +158,7 @@ function detectHighSodiumWeek(ctx) {
   const goal = ctx.goals.sodiumGoal || 2300;
   const over = logged.filter(d => (d.totals.sodium || 0) > goal).length;
   if (over < 4) return null;
-  const adds = POTASSIUM_RICH.slice(0, 3).join(', ');
+  const adds = POTASSIUM_RICH.map(f => f.text).join(', ');
   return {
     id: 'sodium-high-week',
     domain: 'food',
@@ -165,8 +173,8 @@ function detectHighSodiumWeek(ctx) {
 
 // Cross-signal: protein-short AND sodium-high on the same days. The pattern
 // worth naming is that salty convenience foods often crowd out protein
-// instead of adding it — so the fix (a plain protein source) addresses both
-// at once. Ranks as the top (cross-signal) insight.
+// instead of adding it — so a plain protein source eaten IN PLACE OF one can help
+// with both (added on top, it does nothing for sodium). Ranks as the top (cross-signal) insight.
 function detectSodiumProteinCross(ctx) {
   const logged = ctx.days.filter(d => d.hasFood);
   if (logged.length < 4) return null;
@@ -178,6 +186,8 @@ function detectSodiumProteinCross(ctx) {
   // Require the underlying trend on both sides, not just incidental overlap.
   if (proteinShort < 4 || sodiumHigh < 3 || both < 3) return null;
 
+  const names = LOW_SODIUM_PROTEINS.map(f => f.text);
+  const proteins = `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
   return {
     id: 'sodium-protein-cross',
     domain: 'cross',
@@ -185,7 +195,7 @@ function detectSodiumProteinCross(ctx) {
     tone: 'warn',
     eyebrow: 'OPPORTUNITY · YOUR PATTERN',
     headline: `Protein-short and sodium-high together on ${both} of the last ${logged.length} days`,
-    sub: `Plain protein sources — Greek yogurt, cottage cheese, edamame, lentils, chicken breast — tend to fix both at once, instead of a salty convenience food that crowds protein out.`,
+    sub: `Having ${proteins} in place of something salty can help with both.`,
     series: seriesFrom(ctx.days, d => d.totals.sodium, d => (d.totals.protein || 0) < proteinGoal && (d.totals.sodium || 0) > sodiumGoal, 'mg'),
   };
 }
@@ -312,6 +322,15 @@ const NURSING_DETECTORS = [
   detectHighSodiumWeek,
 ];
 
+// GDM: report the pattern, never name a food. The other modes' tips suggest baked
+// potato, beans, lentils and oats, which can use up a whole meal's carbs.
+const GDM_SUBS = {
+  'sodium-protein-cross': 'Worth raising with your care team, who can fit both into your plan.',
+  'protein-short': 'Your care team can help you fit more protein into your plan.',
+  'sodium-high-week': 'Sauces, cured meats, and packaged snacks are the usual sources.',
+  'fiber-low-week': 'Your care team can help you add fiber within your carb plan.',
+};
+
 // No calories-over or weight-loss framing during pregnancy either.
 const GDM_DETECTORS = [
   detectSodiumProteinCross,
@@ -337,7 +356,10 @@ export function rankOpportunities(ctx) {
   const nursing = !!(ctx.goals && ctx.goals.nursing);
   const gdm = !nursing && !!(ctx.goals && ctx.goals.gdm);
   const fired = (nursing ? NURSING_DETECTORS : gdm ? GDM_DETECTORS : DETECTORS).map(fn => {
-    try { return fn(ctx); } catch { return null; }
+    try {
+      const o = fn(ctx);
+      return o && gdm ? { ...o, sub: GDM_SUBS[o.id] || '' } : o;
+    } catch { return null; }
   }).filter(Boolean);
 
   fired.sort((a, b) => {
