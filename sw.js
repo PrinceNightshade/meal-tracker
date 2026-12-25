@@ -33,7 +33,9 @@ const ASSETS = [
 
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(CACHE).then(cache => cache.addAll(ASSETS))
+    // 'reload' skips the browser's own cache: GitHub Pages lets it reuse files for 10
+    // minutes, which could seal the previous release's files in under this version.
+    caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(url => new Request(url, { cache: 'reload' }))))
   );
   // Don't skip waiting here - let the user explicitly update via the banner
 });

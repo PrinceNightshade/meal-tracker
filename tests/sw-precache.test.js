@@ -38,6 +38,21 @@ describe('SW precache', () => {
     assert.deepEqual(bad, [], `not deployed by CI, would 404: ${bad.join(', ')}`);
   });
 
+  test('install downloads every file fresh, never from the browser cache', async () => {
+    const handlers = {};
+    let added = null, done = null;
+    const env = {
+      self: { addEventListener: (type, fn) => { handlers[type] = fn; } },
+      caches: { open: async () => ({ addAll: async (list) => { added = list; } }) },
+      Request: class { constructor(url, init = {}) { this.url = url; this.cache = init.cache; } },
+    };
+    new Function(...Object.keys(env), sw)(...Object.values(env));
+    handlers.install({ waitUntil: (p) => { done = p; } });
+    await done;
+    assert.deepEqual(added.map(r => r.url), assets);
+    assert.deepEqual(added.filter(r => r.cache !== 'reload'), []);
+  });
+
   test('CI can still rewrite the cache version', () => {
     assert.match(sw, /const CACHE = 'meal-tracker-v\d+'/);
   });

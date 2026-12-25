@@ -114,7 +114,7 @@ Favor whitespace and reduce competing elements. When in doubt, remove chrome rat
 
 **Docs/CI-only pushes don't redeploy.** Tests run on every push, but the deploy job first diffs the push and only redeploys if a shipped file changed (`js/`, `css/`, `icons/`, `index.html`, `manifest.json`, `sw.js`). Otherwise users would get a new SW cache key and a pointless Reload banner.
 
-**SW precache must list every module.** `sw.js` `ASSETS` names every file in `js/` (plus shell files). A module missing there can leave the app blank offline right after an update; a path that 404s makes the SW install fail so users silently stop getting updates. `tests/sw-precache.test.js` enforces both — add new modules to `ASSETS`.
+**SW precache must list every module.** `sw.js` `ASSETS` names every file in `js/` (plus shell files). A module missing there can leave the app blank offline right after an update; a path that 404s makes the SW install fail so users silently stop getting updates. `tests/sw-precache.test.js` enforces both — add new modules to `ASSETS`. The install step requests each file with `cache: 'reload'`: GitHub Pages sends `max-age=600`, so without it two releases within 10 minutes could store the old files under the new version until the next release.
 
 **Deploy artifacts** are filtered: only `js/`, `css/`, `icons/`, `index.html`, `manifest.json`, and `sw.js` are deployed. `.git/`, `.claude/`, `.md` files, and `tests/` are excluded.
 
