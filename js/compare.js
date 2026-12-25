@@ -53,12 +53,17 @@ export function buildCompareContext(today = todayStr()) {
     weeks.push(days);
   }
   const gdm = !goals.nursing && !!goals.gdm;
+  const targets = gdm ? store.getGlucoseTargets() : null;
+  const first = weeks[0][0].date;
   return {
     goals,
     today: dayAt(today, false),
     weeks,
-    readings: gdm ? store.getGlucoseReadings().map(r => ({ ...r, date: glu.dateKeyForTs(r.ts) })) : [],
-    glucoseTargets: gdm ? store.getGlucoseTargets() : null,
+    readings: gdm ? store.getGlucoseReadings()
+      .map(r => ({ ...r, date: glu.dateKeyForTs(r.ts) }))
+      .filter(r => r.date >= first)
+      .map(r => glu.timeReading(r, store.getDay, targets)) : [],
+    glucoseTargets: targets,
   };
 }
 
@@ -189,7 +194,8 @@ function weekAverages(ctx, def) {
 function readingWeeks(ctx) {
   return ctx.weeks.map(week => {
     const dates = new Set(week.map(d => d.date));
-    const own = ctx.readings.filter(r => dates.has(r.date));
+    // A normal number away from her test time is neither in range nor out of it.
+    const own = ctx.readings.filter(r => dates.has(r.date) && glu.statusOf(r, ctx.glucoseTargets) !== 'off');
     if (own.length < MIN_WEEK_READINGS) return null;
     const values = own.map(r => (glu.isInRange(r, ctx.glucoseTargets) ? 100 : 0));
     return { avg: mean(values), values };

@@ -762,7 +762,7 @@ function renderMealGdmLine(foods, { budget, reading, onReading }) {
   ]);
   if (reading) {
     line.appendChild(el('button', {
-      className: `meal-gdm__reading${reading.low ? ' is-low' : reading.high ? ' is-high' : ''}`,
+      className: `meal-gdm__reading${reading.low ? ' is-low' : reading.high ? ' is-high' : reading.off ? ' is-off' : ''}`,
       type: 'button',
       title: 'Blood sugar after this meal',
       onClick: (e) => { e.stopPropagation(); onReading?.(reading); },

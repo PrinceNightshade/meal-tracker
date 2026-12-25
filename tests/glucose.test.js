@@ -250,3 +250,60 @@ describe('summary + helpers', () => {
     assert.equal(glu.exifDateTaken(new Uint8Array([1, 2, 3, 4]).buffer), null);
   });
 });
+
+describe('a reading is judged by when it was taken', () => {
+  const D = '2026-12-01';
+  const T2 = { fasting: 95, postMeal: 120, window: 2 };
+  const day = (meals) => () => ({ meals: { breakfast: [], lunch: [], dinner: [], snacks: [], ...meals } });
+  const lunch = day({ lunch: [food('Bagel', 48, { eatenAt: at(D, '12:00') })] });
+  const st = (value, hm, targets = T, getDay = lunch, type = 'lunch') =>
+    glu.statusOf(glu.timeReading({ value, type, ts: at(D, hm) }, getDay, targets), targets);
+
+  test('a normal number is in range only at the test time', () => {
+    assert.equal(st(120, '13:00'), 'good');
+    assert.equal(st(120, '12:30'), 'off');
+    assert.equal(st(120, '14:15'), 'off');
+    assert.equal(st(120, '17:30'), 'off'); // over 4 hours: no longer paired, still not in range
+    assert.equal(st(110, '14:00', T2), 'good');
+    assert.equal(st(110, '13:00', T2), 'off');
+  });
+  test('high and low still show at any time', () => {
+    assert.equal(st(150, '15:00'), 'high');
+    assert.equal(st(150, '12:30'), 'high');
+    assert.equal(st(130, '13:00', T2), 'off');  // under the 1-hour number, too early for the 2-hour one
+    assert.equal(st(145, '13:00', T2), 'high');
+    for (const hm of ['12:30', '13:00', '15:00']) assert.equal(st(62, hm), 'low');
+  });
+  test('with no meal time to go by, the reading is taken as on schedule', () => {
+    assert.equal(st(120, '13:00', T, day({})), 'good');
+    assert.equal(st(120, '13:00', T, day({ lunch: [food('Bagel', 48)] })), 'good');
+    assert.equal(st(120, '11:50'), 'good'); // food logged after the test
+    assert.equal(st(90, '07:00', T, lunch, 'fasting'), 'good');
+  });
+  test('a snack reading follows the latest snack, not the first of the day', () => {
+    const snacks = day({ snacks: [food('Apple', 25, { eatenAt: at(D, '10:00') }), food('Crackers', 20, { eatenAt: at(D, '15:00') })] });
+    assert.equal(st(118, '16:00', T, snacks, 'snack'), 'good');
+    const p = glu.pairReading({ value: 118, type: 'snack', ts: at(D, '16:00') }, snacks, T);
+    assert.deepEqual(p.foods.map(f => f.name), ['Crackers']);
+  });
+  test('late highs and lows count against the share; late normal readings are left out', () => {
+    const r = [[120, '13:00'], [150, '13:05'], [100, '15:30'], [160, '15:00'], [60, '15:10']]
+      .map(([value, hm]) => glu.timeReading({ value, type: 'lunch', ts: at(D, hm) }, lunch, T));
+    const s = glu.summarize(r, T);
+    assert.equal(s.count, 5);
+    assert.equal(s.inRangePct, 25);   // 1 of 4: on-time high, late high and late low all count
+    assert.equal(s.avgPostMeal, 135); // the two on-time tests
+    assert.equal(s.offTime, 1);
+    assert.equal(s.low, 1);
+    assert.equal(glu.summarize([r[2]], T).inRangePct, null); // nothing to judge: no 0% and no 100%
+  });
+  test('a low at any time after a food keeps it from being called in range', () => {
+    const { readings, getDay } = scenario([100, 105, 110, 108].map(value => ({ foods: [food('Soup', 30)], value })));
+    const late = { id: 'late', type: 'dinner', value: 58, ts: readings[0].ts + 2 * 36e5 };
+    assert.equal(glu.learnFoods(glu.pairAll(readings, getDay, T)).soup.verdict, 'good');
+    const rec = glu.learnFoods(glu.pairAll([...readings, late], getDay, T)).soup;
+    assert.equal(rec.low, 1);
+    assert.equal(rec.n, 4);
+    assert.equal(rec.verdict, 'mixed');
+  });
+});

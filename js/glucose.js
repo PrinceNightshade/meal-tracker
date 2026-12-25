@@ -87,18 +87,24 @@ export function isLow(reading) {
 }
 
 // A reading exactly at the limit counts as above — the conservative direction.
+// `offTime` comes from timeReading. Off the test time a target can still be beaten
+// (late and still over it, or early and already past the 1-hour number), but it can
+// never be met: a normal reading three hours later proves nothing.
 export function isHigh(reading, targets = DEFAULT_TARGETS) {
-  return !isLow(reading) && reading.value >= targetFor(reading, targets);
+  if (isLow(reading)) return false;
+  const target = targetFor(reading, targets);
+  return reading.value >= (reading.offTime === 'early' ? Math.max(target, DEFAULT_TARGETS.postMeal) : target);
 }
 
-// In range = not low and strictly under the target (the UI prints "< 140").
+// In range = taken at the test time, not low, strictly under the target (the UI prints "< 140").
 export function isInRange(reading, targets = DEFAULT_TARGETS) {
-  return !isLow(reading) && !isHigh(reading, targets);
+  return !reading.offTime && !isLow(reading) && !isHigh(reading, targets);
 }
 
-// 'low' | 'good' | 'high' — one word every view styles from.
+// 'low' | 'high' | 'off' | 'good' — one word every view styles from. 'off' = taken
+// away from her test time and neither low nor high, so no verdict.
 export function statusOf(reading, targets = DEFAULT_TARGETS) {
-  return isLow(reading) ? 'low' : isHigh(reading, targets) ? 'high' : 'good';
+  return isLow(reading) ? 'low' : isHigh(reading, targets) ? 'high' : reading.offTime ? 'off' : 'good';
 }
 
 // What to say about a reading that needs action, or null. Never names a food or
@@ -168,50 +174,75 @@ export function carbShares(foods) {
     .sort((a, b) => b.carbs - a.carbs);
 }
 
+// The foods a reading follows and when they were eaten. A meal is eaten once; snacks
+// happen all day, so a snack reading follows the latest snack before it (plus
+// anything eaten within half an hour of that), not the first one of the day.
+const SNACK_GROUP_MS = 30 * 60 * 1000;
+function mealBefore(reading, getDay) {
+  const mealType = mealTypeForReading(reading.type);
+  const day = mealType ? getDay(dateKeyForTs(reading.ts)) : null;
+  const foods = (day && day.meals && day.meals[mealType]) || [];
+  if (mealType === 'snacks') {
+    const times = foods.map(f => Number(f.eatenAt)).filter(t => t > 0 && t <= reading.ts);
+    if (times.length) {
+      const last = Math.max(...times);
+      const group = foods.filter(f => f.eatenAt <= last && f.eatenAt >= last - SNACK_GROUP_MS);
+      return { mealType, foods: group, eaten: mealTime(group) };
+    }
+  }
+  return { mealType, foods, eaten: mealTime(foods) };
+}
+
+// A copy of the reading with when it was taken: `minutesAfter` eating (null when
+// unknown) and `offTime` 'early' | 'late' | null. With no meal time to go by (nothing
+// logged, or logged after the test) it is taken at her word as an on-schedule test.
+export function timeReading(reading, getDay, targets = DEFAULT_TARGETS) {
+  const { eaten } = mealBefore(reading, getDay);
+  const delta = eaten ? reading.ts - eaten : null;
+  if (delta == null || delta < PAIR_MIN_MS) return { ...reading, minutesAfter: null, offTime: null };
+  const minutesAfter = Math.round(delta / 60000);
+  const offTime = isOnTime(minutesAfter, targets.window) ? null
+    : minutesAfter < ON_TIME[targets.window === 2 ? 2 : 1][0] ? 'early' : 'late';
+  return { ...reading, minutesAfter, offTime };
+}
+
 // The meal a reading belongs to, or null. Pure: `getDay(date)` returns a day
 // ({ meals: { breakfast: [...], ... } }).
 export function pairReading(reading, getDay, targets = DEFAULT_TARGETS) {
-  const mealType = mealTypeForReading(reading.type);
+  const { mealType, foods, eaten } = mealBefore(reading, getDay);
   if (!mealType) return null;
-  const date = dateKeyForTs(reading.ts);
-  const day = getDay(date);
-  const foods = (day && day.meals && day.meals[mealType]) || [];
   const shares = carbShares(foods);
-  const totalCarbs = shares.reduce((s, x) => s + x.carbs, 0);
   if (!shares.length) return null;
-  const eaten = mealTime(foods);
-  let minutesAfter = null;
-  if (eaten) {
-    const delta = reading.ts - eaten;
-    if (delta < PAIR_MIN_MS || delta > PAIR_MAX_MS) return null;
-    minutesAfter = Math.round(delta / 60000);
-  }
+  if (eaten && (reading.ts - eaten < PAIR_MIN_MS || reading.ts - eaten > PAIR_MAX_MS)) return null;
+  const timed = timeReading(reading, getDay, targets);
   return {
     reading,
-    date,
+    date: dateKeyForTs(reading.ts),
     mealType,
     eatenAt: eaten,
-    minutesAfter,
-    onTime: isOnTime(minutesAfter, targets.window),
-    totalCarbs: Math.round(totalCarbs),
+    minutesAfter: timed.minutesAfter,
+    onTime: isOnTime(timed.minutesAfter, targets.window),
+    status: statusOf(timed, targets),
+    totalCarbs: Math.round(shares.reduce((s, x) => s + x.carbs, 0)),
     foods: shares,
-    high: isHigh(reading, targets),
+    high: isHigh(timed, targets),
     low: isLow(reading),
   };
 }
 
 // Every after-meal reading paired with its meal. One reading per meal: when
 // several match the same meal, the first one at her test time wins, else the
-// first after eating.
+// first after eating. `anyLow` remembers a low among the ones not kept.
 export function pairAll(readings, getDay, targets = DEFAULT_TARGETS) {
   const sorted = [...(readings || [])].sort((a, b) => a.ts - b.ts);
   const byMeal = new Map();
   for (const r of sorted) {
     const p = pairReading(r, getDay, targets);
     if (!p) continue;
-    const k = `${p.date}|${p.mealType}`;
+    const k = `${p.date}|${p.mealType}|${p.mealType === 'snacks' ? p.eatenAt : ''}`;
     const kept = byMeal.get(k);
-    if (!kept || (p.onTime && !kept.onTime)) byMeal.set(k, p);
+    const anyLow = p.low || !!(kept && kept.anyLow);
+    byMeal.set(k, { ...(!kept || (p.onTime && !kept.onTime) ? p : kept), anyLow });
   }
   return [...byMeal.values()];
 }
@@ -232,11 +263,15 @@ export function learnFoods(pairs) {
         key: f.key, name: f.name, n: 0, high: 0, low: 0, inRange: 0, sum: 0, byMeal: {}, food: f.food, lastDate: '',
       });
       rec.n++;
-      if (p.high) rec.high++; else if (p.low) rec.low++; else rec.inRange++;
+      if (p.high) rec.high++; else if (!p.low) rec.inRange++;
       rec.sum += p.reading.value;
       rec.byMeal[p.mealType] = (rec.byMeal[p.mealType] || 0) + 1;
       if (p.date >= rec.lastDate) { rec.lastDate = p.date; rec.food = f.food; rec.name = f.name; }
     }
+  }
+  // A low at ANY time after a food keeps it from being called in range.
+  for (const p of (pairs || []).filter(x => x.low || x.anyLow)) {
+    for (const f of creditedFoods(p)) if (out[f.key]) out[f.key].low++;
   }
   for (const rec of Object.values(out)) {
     rec.avg = Math.round(rec.sum / rec.n);
@@ -285,19 +320,24 @@ export function groupLearned(learned) {
   };
 }
 
-// Summary over readings already filtered to a window.
+// Summary over readings already filtered to a window. Pass them through timeReading
+// first. The in-range share is in range out of every reading with a verdict, so a late
+// high or low still counts against it; only normal numbers taken away from the test
+// time ('off', counted in `offTime`) are left out. The average is on-time tests only.
 export function summarize(readings, targets = DEFAULT_TARGETS) {
   const list = readings || [];
   if (!list.length) return null;
   const avg = (xs) => (xs.length ? Math.round(xs.reduce((s, r) => s + r.value, 0) / xs.length) : null);
-  const inRange = list.filter(r => isInRange(r, targets)).length;
+  const judged = list.filter(r => statusOf(r, targets) !== 'off');
+  const inRange = judged.filter(r => isInRange(r, targets)).length;
   return {
     count: list.length,
     inRange,
-    inRangePct: Math.round((inRange / list.length) * 100),
+    inRangePct: judged.length ? Math.round((inRange / judged.length) * 100) : null,
+    offTime: list.length - judged.length,
     low: list.filter(r => isLow(r)).length,
     avgFasting: avg(list.filter(r => r.type === 'fasting')),
-    avgPostMeal: avg(list.filter(r => r.type !== 'fasting')),
+    avgPostMeal: avg(list.filter(r => r.type !== 'fasting' && !r.offTime)),
   };
 }
 

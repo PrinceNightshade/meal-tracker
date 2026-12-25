@@ -380,7 +380,7 @@ function renderDaily() {
   const gdm = !nursing && !!goals.gdm;
   const gdmCtx = gdm ? gdmState() : null;
   if (gdm) {
-    container.appendChild(gdmUi.renderGlucoseStrip(store.getGlucoseForDate(currentDate), gdmCtx.targets, {
+    container.appendChild(gdmUi.renderGlucoseStrip(gdmCtx.timed(store.getGlucoseForDate(currentDate)), gdmCtx.targets, {
       onAdd: () => openReadingSheet(),
       onOpen: (r) => openReadingSheet(r),
       showGuidance: currentDate === ui.todayStr(),
@@ -443,7 +443,7 @@ function renderDaily() {
       const pair = gdmCtx.pairs.find(p => p.date === currentDate && p.mealType === mealType);
       gdmMeal = {
         budget: store.getMealCarbTarget(mealType),
-        reading: pair ? { value: pair.reading.value, high: pair.high, low: pair.low, raw: pair.reading } : null,
+        reading: pair ? { value: pair.reading.value, high: pair.high, low: pair.low, off: pair.status === 'off', raw: pair.reading } : null,
         onReading: (r) => openReadingSheet(r.raw),
       };
     }
@@ -488,7 +488,10 @@ function renderDaily() {
 function gdmState() {
   const targets = store.getGlucoseTargets();
   const pairs = glu.pairAll(store.getGlucoseReadings(), store.getDay, targets);
-  return { targets, pairs, learned: glu.learnFoods(pairs) };
+  // Every reading a view colours or counts goes through `timed` first, so one taken
+  // away from her test time is never shown as in range.
+  const timed = (readings) => readings.map(r => glu.timeReading(r, store.getDay, targets));
+  return { targets, pairs, timed, learned: glu.learnFoods(pairs) };
 }
 
 function isGdmMode(goals = store.getGoals()) {
@@ -530,12 +533,9 @@ function gdmOpportunity({ learned, targets }) {
 // A printable page (Print \u2192 Save as PDF on iPhone) plus a CSV, over the last
 // 7 / 14 / 28 days. Foods are named so a dietitian can see what was eaten.
 function buildReportData(days) {
-  const targets = store.getGlucoseTargets();
-  const all = store.getGlucoseReadings();
+  const { targets, pairs, learned, timed } = gdmState();
   const since = Date.now() - days * 864e5;
-  const recent = glu.readingsSince(all, since);
-  const pairs = glu.pairAll(all, store.getDay, targets);
-  const learned = glu.learnFoods(pairs);
+  const recent = timed(glu.readingsSince(store.getGlucoseReadings(), since));
   const patterns = [...glu.groupLearned(learned).high, ...glu.groupLearned(learned).good].map(r => ({
     name: r.name, meal: r.mainMeal === 'snacks' ? 'snack' : r.mainMeal, n: r.n, high: r.high, low: r.low, avg: r.avg, verdict: r.verdict,
   }));
@@ -552,30 +552,38 @@ function buildReportData(days) {
       const high = glu.isHigh(r, targets);
       const low = glu.isLow(r);
       rows.push({ date: label, when: `Fasting \u00B7 ${gdmUi.fmtTime(r.ts)}`, foods: '', carbs: '', reading: `${r.value}${high ? ' \u25B2' : low ? ' \u25BC' : ''}`, high, low, fasting: true });
-      csv.push([date, 'fasting', gdmUi.fmtTime(r.ts), '', '', r.value, '', high ? 'yes' : 'no', low ? 'yes' : 'no']);
+      csv.push([date, 'fasting', gdmUi.fmtTime(r.ts), '', '', r.value, '', high ? 'yes' : 'no', low ? 'yes' : 'no', '']);
     }
     for (const mealType of ['breakfast', 'lunch', 'dinner', 'snacks']) {
       const foods = (day.meals && day.meals[mealType]) || [];
-      const reading = dayReadings.find(r => { const p = pairByReading.get(r.id); return p && p.mealType === mealType; })
-        || dayReadings.find(r => glu.mealTypeForReading(r.type) === mealType);
+      const ofMeal = dayReadings.filter(r => glu.mealTypeForReading(r.type) === mealType);
+      const reading = ofMeal.find(r => pairByReading.has(r.id)) || ofMeal[0];
       if (!foods.length && !reading) continue;
-      const pair = reading ? pairByReading.get(reading.id) : null;
       const eaten = glu.mealTime(foods);
       const carbs = Math.round(foods.reduce((s, f) => s + (f.carbs || 0) * (f.servings || 1), 0));
       const names = foods.map(f => (f.servings && f.servings !== 1 ? `${f.name} \u00D7${f.servings}` : f.name)).join(', ');
-      const high = reading ? glu.isHigh(reading, targets) : false;
-      const low = reading ? glu.isLow(reading) : false;
-      const after = pair && pair.minutesAfter != null ? ` \u00B7 ${pair.minutesAfter} m` : '';
-      rows.push({
-        date: label,
-        when: `${ui.capitalize(mealType === 'snacks' ? 'snack' : mealType)}${eaten ? ` \u00B7 ${gdmUi.fmtTime(eaten)}` : ''}`,
-        foods: names || '\u2014',
-        carbs: foods.length ? `${carbs} g` : '',
-        reading: reading ? `${reading.value}${high ? ' \u25B2' : low ? ' \u25BC' : ''}${after}` : '\u2014',
-        high,
-        low,
+      const mealName = ui.capitalize(mealType === 'snacks' ? 'snack' : mealType);
+      // One row for the meal, then one for each further reading after it: a second
+      // test (or a low) must not go missing from what her care team sees.
+      const extra = ofMeal.filter(r => r !== reading).sort((a, b) => a.ts - b.ts);
+      [reading, ...extra].forEach((r, i) => {
+        const status = r ? glu.statusOf(r, targets) : '';
+        const mark = { high: ' \u25B2', low: ' \u25BC' }[status] || '';
+        const after = r && r.minutesAfter != null ? ` \u00B7 ${r.minutesAfter} m${r.offTime ? '*' : ''}` : '';
+        rows.push({
+          date: label,
+          when: i ? `${mealName} \u00B7 tested ${gdmUi.fmtTime(r.ts)}` : `${mealName}${eaten ? ` \u00B7 ${gdmUi.fmtTime(eaten)}` : ''}`,
+          foods: i ? 'Another reading' : names || '\u2014',
+          carbs: !i && foods.length ? `${carbs} g` : '',
+          reading: r ? `${r.value}${mark}${after}` : '\u2014',
+          high: status === 'high',
+          low: status === 'low',
+        });
+        csv.push([date, mealType, i ? gdmUi.fmtTime(r.ts) : eaten ? gdmUi.fmtTime(eaten) : '', i ? '' : names, !i && foods.length ? carbs : '',
+          r ? r.value : '', r?.minutesAfter ?? '',
+          !r || status === 'off' ? '' : status === 'high' ? 'yes' : 'no', r ? (status === 'low' ? 'yes' : 'no') : '',
+          r?.minutesAfter != null ? (r.offTime ? 'no' : 'yes') : '']);
       });
-      csv.push([date, mealType, eaten ? gdmUi.fmtTime(eaten) : '', names, foods.length ? carbs : '', reading ? reading.value : '', pair?.minutesAfter ?? '', reading ? (high ? 'yes' : 'no') : '', reading ? (low ? 'yes' : 'no') : '']);
     }
   }
   const user = fb.getCurrentUser();
@@ -680,9 +688,7 @@ function openReadingSheet(existing = null) {
     if (!quiet) {
       closeModal();
       render();
-      const p = glu.pairReading(existing, store.getDay, targets);
-      const offTime = p && p.minutesAfter != null && !p.onTime;
-      showToast(glu.isInRange(existing, targets) && !offTime ? `${v} \u2014 in range` : glu.isLow(existing) ? `${v} saved \u2014 that\u2019s low` : `${v} saved`);
+      showToast(glu.isInRange(glu.timeReading(existing, store.getDay, targets), targets) ? `${v} \u2014 in range` : glu.isLow(existing) ? `${v} saved \u2014 that\u2019s low` : `${v} saved`);
     }
     return true;
   }
@@ -704,7 +710,7 @@ function openReadingSheet(existing = null) {
     const mealFoods = mealType ? (store.getDay(date).meals[mealType] || []) : [];
     const candidate = { type, value: v || 0, ts: tsNow() };
     const pair = mealType ? glu.pairReading(candidate, store.getDay, targets) : null;
-    targetSlot.replaceChildren(gdmUi.targetLine(v, type, targets, pair));
+    targetSlot.replaceChildren(gdmUi.targetLine(v, type, targets, glu.timeReading(candidate, store.getDay, targets)));
     pairSlot.replaceChildren(gdmUi.pairedMealCard({
       type, pair, mealType, mealFoods, readingTs: candidate.ts,
       // Keep the reading, then log the meal it follows.
@@ -1264,8 +1270,8 @@ function renderTrends() {
   if (gdm) {
     // Blood sugar first; weight is a plain log, lower down.
     const days14 = 14;
-    const recent = glu.readingsSince(store.getGlucoseReadings(), Date.now() - days14 * 864e5);
-    container.appendChild(gdmUi.renderGlucoseStats(glu.summarize(recent, gdmCtx.targets), days14));
+    const recent = gdmCtx.timed(glu.readingsSince(store.getGlucoseReadings(), Date.now() - days14 * 864e5));
+    container.appendChild(gdmUi.renderGlucoseStats(glu.summarize(recent, gdmCtx.targets), days14, gdmCtx.targets));
     container.appendChild(gdmUi.renderFoodsCard(glu.groupLearned(gdmCtx.learned), { onExport: () => openCareReport() }));
     if (compare) container.appendChild(compare);
     container.appendChild(bars);

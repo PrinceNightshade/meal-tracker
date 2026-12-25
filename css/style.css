@@ -1630,6 +1630,7 @@ input, select, textarea { font-size: max(16px, 1em); }
 .meal-gdm__reading b { color: var(--good); }
 .meal-gdm__reading.is-high b { color: var(--warn); }
 .meal-gdm__reading.is-low b { color: var(--over); }
+.meal-gdm__reading.is-off b { color: var(--ink); }
 
 /* Daily strip */
 .bs-strip {
@@ -1657,6 +1658,7 @@ input, select, textarea { font-size: max(16px, 1em); }
 .bs-chip.is-high b { color: var(--warn); }
 .bs-chip.is-low { border-color: var(--over); }
 .bs-chip.is-low b { color: var(--over); }
+.bs-chip.is-off b { color: var(--ink); }
 
 /* Carb budgets not entered yet (Daily note + You section) */
 .carb-setup__hed { font-size: 15px; font-weight: 600; color: var(--ink); margin: 0 0 2px; }
@@ -1763,7 +1765,9 @@ input, select, textarea { font-size: max(16px, 1em); }
 .bs-log__val { font-weight: 600; text-align: right; color: var(--good); font-variant-numeric: tabular-nums; }
 .bs-log__val.is-high { color: var(--warn); }
 .bs-log__val.is-low { color: var(--over); }
+.bs-log__val.is-off { color: var(--ink); }
 .bs-stats__low { font-size: 13px; color: var(--ink); margin: 10px 0 0; }
+.bs-stats__off { font-size: 12px; line-height: 1.45; color: var(--ink-2); margin: 10px 0 0; }
 .daily-summary.bs-stats, .daily-summary.bs-foods, .daily-summary.bs-log {
   margin-top: 14px; padding: 16px;
   background: var(--surface); border-radius: var(--radius-lg);

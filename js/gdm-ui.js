@@ -12,7 +12,14 @@ const fmtDateKey = (key) => fmtDate(new Date(`${key}T12:00:00`).getTime());
 const fmtAfter = (min) => (min == null ? '' : min < 60 ? `${min} min` : `${Math.floor(min / 60)} hr${min % 60 ? ` ${min % 60} min` : ''}`);
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 
-const STATUS_CLASS = { low: ' is-low', high: ' is-high', good: '' };
+const STATUS_CLASS = { low: ' is-low', high: ' is-high', off: ' is-off', good: '' };
+
+// Why some readings aren't in the in-range share, or '' when all are.
+function offTimeNote(summary, targets) {
+  const n = summary ? summary.offTime : 0;
+  if (!n) return '';
+  return `${n} after-meal ${n === 1 ? 'reading was' : 'readings were'} under target but not taken near the ${targets.window}-hour test time, so ${n === 1 ? 'it isn\u2019t' : 'they aren\u2019t'} counted as in range. The after-meal average uses on-time tests only.`;
+}
 
 // The "act on this" card for a low or very high reading, or null.
 export function renderGuidance(reading) {
@@ -38,7 +45,7 @@ export function renderGlucoseStrip(readings, targets, { onAdd, onOpen, showGuida
       onClick: () => onOpen(r),
     }, [
       el('b', { textContent: String(r.value) }),
-      el('span', { textContent: `${glu.isLow(r) ? 'Low \u00B7 ' : ''}${SHORT[r.type] || r.type} · ${fmtTime(r.ts)}` }),
+      el('span', { textContent: `${glu.isLow(r) ? 'Low \u00B7 ' : ''}${SHORT[r.type] || r.type} · ${r.offTime ? `${fmtAfter(r.minutesAfter)} after` : fmtTime(r.ts)}` }),
     ]);
   });
   const add = el('button', { className: 'bs-add', type: 'button', onClick: onAdd }, [
@@ -73,16 +80,22 @@ export function renderCarbSetupNote({ onEnter, onHide }) {
 
 // ── Reading sheet pieces ──
 
-// `pair` (from glucose.pairReading) lets a reading taken off her test time skip the
-// in-range / above verdict: the target is only meant for that time.
-export function targetLine(value, type, targets, pair = null) {
+// `timed` (from glucose.timeReading) says when it was taken: off her test time it can
+// be above the target, but never "in range".
+export function targetLine(value, type, targets, timed = {}) {
   if (!(value > 0)) return el('p', { className: 'bs-target', textContent: '\u00A0' });
   const target = type === 'fasting' ? targets.fasting : targets.postMeal;
   const label = type === 'fasting' ? 'fasting target' : `${targets.window}-hour target`;
   const guidance = renderGuidance({ value, type });
   if (guidance) return guidance;
-  if (pair && pair.minutesAfter != null && !pair.onTime) {
-    return el('p', { className: 'bs-target', textContent: `Taken ${fmtAfter(pair.minutesAfter)} after eating. Your target of ${target} is for ${targets.window} hour${targets.window === 2 ? 's' : ''} after.` });
+  if (timed.offTime) {
+    const high = glu.isHigh({ value, type, offTime: timed.offTime }, targets);
+    const when = `Taken ${fmtAfter(timed.minutesAfter)} after eating`;
+    return el('p', {
+      className: `bs-target${high ? ' is-high' : ''}`,
+      textContent: high ? `${when} and ${timed.offTime === 'late' ? 'still' : 'already'} above your ${label} of ${target}.`
+        : `${when}. Your target of ${target} is for ${targets.window} hour${targets.window === 2 ? 's' : ''} after.`,
+    });
   }
   const inRange = glu.isInRange({ value, type }, targets);
   return el('p', {
@@ -117,6 +130,7 @@ export function pairedMealCard({ type, pair, mealType, mealFoods, readingTs, onS
     const eaten = glu.mealTime(mealFoods);
     const why = eaten && readingTs < eaten
       ? `This reading is before ${mealLabel} was eaten (${fmtTime(eaten)}).`
+      : eaten && readingTs - eaten < 20 * 60000 ? `This reading is less than 20 minutes after ${mealLabel} (${fmtTime(eaten)}).`
       : eaten ? `${capitalize(mealLabel)} was eaten at ${fmtTime(eaten)} \u2014 more than 4 hours before this reading.` : '';
     return el('div', { className: 'bs-pair bs-pair--quiet' }, [
       el('p', { className: 'bs-pair__note', textContent: `${why} It's saved, but won't count toward your ${mealLabel} foods.` }),
@@ -178,7 +192,7 @@ export function renderGlucoseNote(insight, mealType) {
 
 // ── Trends ──
 
-export function renderGlucoseStats(summary, days) {
+export function renderGlucoseStats(summary, days, targets) {
   const stat = (label, value, cls = '') => el('div', { className: 'stat' }, [
     el('span', { className: `stat-value ${cls}`, textContent: value }),
     el('span', { className: 'stat-label', textContent: label }),
@@ -191,12 +205,13 @@ export function renderGlucoseStats(summary, days) {
   return el('div', { className: 'daily-summary bs-stats' }, [
     el('div', { className: 'bs-stats__eyebrow', textContent: `BLOOD SUGAR \u00B7 LAST ${days} DAYS` }),
     el('div', { className: 'stats-row' }, [
-      stat('In range', `${summary.inRangePct}%`, summary.inRangePct >= 80 ? 'down' : ''),
+      stat('In range', summary.inRangePct != null ? `${summary.inRangePct}%` : '\u2014', summary.inRangePct >= 80 ? 'down' : ''),
       stat('Fasting avg', summary.avgFasting != null ? String(summary.avgFasting) : '\u2014'),
       stat('After meals', summary.avgPostMeal != null ? String(summary.avgPostMeal) : '\u2014'),
       stat('Readings', String(summary.count)),
     ]),
     ...(summary.low ? [el('p', { className: 'bs-stats__low', textContent: `${summary.low} ${summary.low === 1 ? 'reading was' : 'readings were'} low (under ${glu.LOW}). Make sure your care team knows.` })] : []),
+    ...(summary.offTime ? [el('p', { className: 'bs-stats__off', textContent: offTimeNote(summary, targets) })] : []),
   ]);
 }
 
@@ -232,7 +247,7 @@ export function renderReadingsLog(readings, targets, { onOpen }) {
     className: 'bs-log__row', type: 'button', onClick: () => onOpen(r),
   }, [
     el('span', { className: 'bs-log__when', textContent: `${fmtDate(r.ts)} \u00B7 ${fmtTime(r.ts)}` }),
-    el('span', { className: 'bs-log__type', textContent: glu.typeLabel(r.type) }),
+    el('span', { className: 'bs-log__type', textContent: `${glu.typeLabel(r.type)}${r.offTime ? ` \u00B7 ${fmtAfter(r.minutesAfter)}` : ''}` }),
     el('span', { className: `bs-log__val${STATUS_CLASS[glu.statusOf(r, targets)]}`, textContent: String(r.value) }),
   ]));
   return el('div', { className: 'daily-summary bs-log' }, [
@@ -276,12 +291,13 @@ export function renderReport(data) {
       ]),
     ]),
     el('div', { className: 'rpt-stats' }, [
-      stat('readings in range', summary ? `${summary.inRangePct}%` : '\u2014'),
+      stat('readings in range', summary && summary.inRangePct != null ? `${summary.inRangePct}%` : '\u2014'),
       stat('fasting average', summary && summary.avgFasting != null ? `${summary.avgFasting}` : '\u2014'),
       stat('after-meal average', summary && summary.avgPostMeal != null ? `${summary.avgPostMeal}` : '\u2014'),
       stat('readings', summary ? String(summary.count) : '0'),
     ]),
     ...(summary && summary.low ? [el('p', { className: 'rpt-low', textContent: `\u25BC ${summary.low} ${summary.low === 1 ? 'reading' : 'readings'} under ${glu.LOW} mg/dL in this period.` })] : []),
+    ...(summary && summary.offTime ? [el('p', { className: 'rpt-note', textContent: offTimeNote(summary, targets) })] : []),
     el('h2', { textContent: 'Patterns in the log' }),
     patterns.length
       ? table(['Food', 'Meal', 'Meals paired', 'Over target', 'Avg after'], patternRows, 'rpt-patterns')
@@ -289,7 +305,7 @@ export function renderReport(data) {
     el('p', { className: 'rpt-note', textContent: `A food is listed once it has ${glu.MIN_PAIRS}+ meals with a reading ${glu.ON_TIME[targets.window].join('\u2013')} minutes after eating, and \u226575% of them agree. Readings at other times are listed below but not counted. A reading counts toward the meal\u2019s main carb source (and any food with at least half as many carbs).` }),
     el('h2', { textContent: 'Meals & readings' }),
     table(['Date', 'Meal \u00B7 time', 'Foods', 'Carbs', 'Reading \u00B7 after'], mealRows, 'rpt-meals'),
-    el('p', { className: 'rpt-foot', textContent: `\u25B2 above target. \u25BC under ${glu.LOW}. Patterns are from the patient\u2019s own food and glucose log, not a clinical assessment. Carb counts are estimates from food databases and labels.` }),
+    el('p', { className: 'rpt-foot', textContent: `\u25B2 above target. \u25BC under ${glu.LOW}. * not taken ${glu.ON_TIME[targets.window].join('\u2013')} minutes after eating, so not counted as in range. Patterns are from the patient\u2019s own food and glucose log, not a clinical assessment. Carb counts are estimates from food databases and labels.` }),
   ]);
 }
 
@@ -299,7 +315,7 @@ export function reportCsv(data) {
     const s = String(v ?? '');
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const lines = [['date', 'meal_or_reading', 'time', 'foods', 'carbs_g', 'glucose_mg_dl', 'minutes_after_meal', 'above_target', 'below_70'].join(',')];
+  const lines = [['date', 'meal_or_reading', 'time', 'foods', 'carbs_g', 'glucose_mg_dl', 'minutes_after_meal', 'above_target', 'below_70', 'at_test_time'].join(',')];
   for (const r of data.csv) lines.push(r.map(esc).join(','));
   return lines.join('\n');
 }

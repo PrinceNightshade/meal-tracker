@@ -268,6 +268,17 @@ describe('modes', () => {
     assert.equal(r.target, null);
   });
 
+  test('gdm: readings away from the test time are not counted', () => {
+    const at = (n, h) => new Date(`${ago(n)}T${String(h).padStart(2, '0')}:00:00`).getTime();
+    for (let n = 1; n <= 7; n++) {
+      log(ago(n), { lunch: [food({ eatenAt: at(n, 12) })], dinner: [food()] });
+      store.addGlucoseReading({ value: 90, type: 'fasting', ts: at(n, 7) });
+      store.addGlucoseReading({ value: 150, type: 'lunch', ts: at(n, 13) });
+      store.addGlucoseReading({ value: 100, type: 'lunch', ts: at(n, 15) }); // 3 hours later
+    }
+    assert.equal(row(compareWeeks(ctx(gdm)), 'inRange').value, 50);
+  });
+
   test('gdm: readings show even when food was barely logged', () => {
     for (let n = 1; n <= 7; n++) for (const h of [7, 13]) {
       store.addGlucoseReading({ value: 90, type: 'fasting', ts: new Date(`${ago(n)}T${String(h).padStart(2, '0')}:00:00`).getTime() });
